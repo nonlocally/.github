@@ -159,3 +159,21 @@ splits it into separate arguments (so an argument cannot itself contain a space)
 
 **Skips when**: `test-dirs` is empty. A caller whose own required job already runs its tests
 should leave it empty rather than run the suite twice.
+
+## Requirements are Lean proof obligations; TDD fills in the code (MANDATORY, org-wide; owner directive 2026-12-06)
+
+The owner, 2026-12-06: "a protocol requirement should be specified as a proof obligation → implementation by TDD should fill in the code that will satisfy the proof obligation ... that should be the standard pattern". It applies to every repo in this org, for any feature, bugfix, protocol or behaviour change.
+
+1. **SPEC.** Before any code or test, state the requirement as Lean 4 theorems in `Spec.lean` on the shared WorkContracts core: relation in the conclusion, invariant or goal, a refuted mutant beside each, no custom `axiom` (assumptions are named hypotheses, labelled ASSUMED). Each obligation quotes its source text verbatim with the span; no cited result or equation enters as a "definition" or side condition; a conclusion that is closed arithmetic after substitution is a tautology, not the requirement.
+2. **GATE.** `check.sh` = `lake build` + `lake env leanchecker` + parsed axiom gate within {propext, Quot.sound, Classical.choice} + source scan; `negative_control.sh` plants a `sorry` and must fail. Passing never means `#print axioms` alone.
+3. **BRIDGE (TRUSTED-FFI).** Non-Lean code is tied to the obligation by a differential test against a decision table exported from the Lean model, or a sha256-pinned `Evidence` literal from an exporter. Name the boundary.
+4. **RED → GREEN → REFACTOR.** TDD as before; each test names the obligation it discharges or bridges. A test with no obligation is a missing obligation or scaffolding: say which.
+5. **MUTATION.** Implementation core, exporter and Lean model: every mutant killed or justified, on a temp copy, from a green baseline.
+6. **REVIEW.** The statement's author never certifies its faithfulness; an independent reviewer does. Label every claim in the PR body PROVED in Lean / TESTED / ASSUMED.
+7. **DONE.** `Certificate.lean` builds with no open goals on the committed Evidence, and `check.sh`, the negative control, the tests and the mutation pass are green on one commit. Then `/vvalidate-contracts`.
+
+**Exceptions** (name the one you use in the PR body; plain TDD still applies): pure docs; config-only changes; throwaway spikes (deleted before the real work starts); UI look-and-feel (a rule behind the UI is not exempt). A requirement that can't be stated as an obligation stays a draft.
+
+**How:** the `lean-obligation-tdd` agent skill, which has a worked example that runs in CI. It wraps `superpowers:test-driven-development`; use it wherever that skill would apply.
+
+This org has no org-level CLAUDE.md or AGENTS.md, so this page is where the rule lives. A repo's own CLAUDE.md or AGENTS.md should point here instead of restating it.
