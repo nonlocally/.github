@@ -1,0 +1,15 @@
+# Fixture: the guard sits on the deploying step, not on the job.
+name: build
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t app .
+      - if: ${{ github.event_name != 'pull_request' }}
+        run: docker push registry.example.org/app:latest

@@ -1,0 +1,23 @@
+# Fixture: one workflow for pull requests and for the default branch; the deploying job
+# is guarded so that it runs only for the default-branch push.
+name: ci-cd
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: pytest -q
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://example.org
+    steps:
+      - uses: actions/checkout@v5
+      - run: npx wrangler deploy

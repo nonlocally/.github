@@ -1,0 +1,16 @@
+# Fixture: a false positive, suppressed by an explicit, reviewed marker.
+name: ci
+on:
+  pull_request:
+jobs:
+  image-test:
+    # org-gate: not-a-deploy pushes to the job-local registry service only
+    runs-on: ubuntu-latest
+    services:
+      registry:
+        image: registry:2
+        ports: ["5000:5000"]
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t localhost:5000/app:test .
+      - run: docker push localhost:5000/app:test

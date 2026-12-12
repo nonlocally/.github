@@ -1,0 +1,19 @@
+# Fixture: the shape the rule asks for. Deploys only on a merge to the default branch
+# (or a manual dispatch), through an environment, and checks health afterwards.
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./scripts/deploy.sh --release "$GITHUB_SHA"
+      - name: Verify health, roll back on failure
+        run: ./scripts/healthcheck.sh || { ./scripts/rollback.sh; exit 1; }

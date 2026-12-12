@@ -28,6 +28,11 @@ on:
         required: false
         default: "false"
         type: string
+      deploy-enforce:
+        description: "Fail the deploy gates instead of warning: deploy only from reviewed CI through an environment, CODEOWNERS for workflow and deploy paths (per-repo opt-in — see docs/deploy-and-review.md)"
+        required: false
+        default: "false"
+        type: string
 
 permissions:
   contents: read
@@ -53,6 +58,7 @@ jobs:
           python-version: ${{ inputs.python-version }}
           placeholder-enforce: ${{ inputs.placeholder-enforce }}
           help-enforce: ${{ inputs.help-enforce }}
+          deploy-enforce: ${{ inputs.deploy-enforce }}
 
   contract-health:
     name: Contract health
