@@ -1,14 +1,16 @@
 # Org gates
 
 The `conventions` suite of `nonlocally/.github/actions/org-gates` (called from every
-consumer via the reusable workflow `.github/workflows/org-checks.yml`) runs four gates on
-every pull request. All four are **scoped to the PR's own range** — the diff between the
-PR's base and head — never a full-repo sweep, so pre-existing debt in a repo only surfaces
-when a PR actually touches it (see `tests/org-conventions/_orggate.py`).
+consumer via the reusable workflow `.github/workflows/org-checks.yml`) runs six gates on
+every pull request. The first four are **scoped to the PR's own range** — the diff between
+the PR's base and head — never a full-repo sweep, so pre-existing debt in a repo only
+surfaces when a PR actually touches it (see `tests/org-conventions/_orggate.py`). The two
+deploy gates read the whole repository's workflows, and are advisory until a repository
+opts in.
 
 This page documents what each gate checks, how it fails, and its escape hatch. The escape
-hatches are `.confidential-allow` and `# gate: allow-placeholder` — nothing else in this
-suite has one.
+hatches are `.confidential-allow`, `# gate: allow-placeholder` and
+`# org-gate: not-a-deploy <reason>` — nothing else in this suite has one.
 
 ## help-inert
 
@@ -119,6 +121,33 @@ subject lines on recent commits (with a Copilot-initial-plan exemption), and a s
 **Fails when**: any of the above conventions is violated. No dedicated escape hatch beyond
 fixing the violation — this gate predates the confidential/placeholder gates and does not use
 `.confidential-allow` or `# gate: allow-placeholder`.
+
+## deploy-via-ci and deploy-codeowners (advisory)
+
+**Files**: `tests/org-conventions/test_deploy_only_from_reviewed_ci.py`,
+`tests/org-conventions/test_deploy_paths_have_codeowners.py` (shared analysis:
+`tests/org-conventions/_deploygate.py`). The rule they mechanize, the full definition of
+"a job that deploys", the known gaps and the owner-settings checklist are on
+[`deploy-and-review.md`](deploy-and-review.md).
+
+**Checks**: (1) a workflow job that deploys runs only from a merge to the default branch —
+not from a pull request or another context no review has cleared — and declares an
+`environment`; a repository with a `deploy/` directory has a workflow job that deploys it.
+(2) a repository with a deploying job or a `deploy/` directory has CODEOWNERS entries
+covering `.github/workflows/` and `deploy/`.
+
+**Scope**: repo-wide, NOT PR-scoped — an existing deploy path is the risk, and a diff
+cannot show it. That is why they are advisory by default.
+
+**Fails when**: `ORG_GATE_DEPLOY_ENFORCE` is set (`1`/`true`) AND there is a finding.
+**By default both gates are advisory** — findings are `::warning` annotations and the tests
+pass. The flag comes from the `deploy-enforce` input, threaded exactly like
+`placeholder-enforce` below: a one-line, per-repo opt-in on the consumer's own caller
+(`with: { deploy-enforce: "true" }`).
+
+**Escape hatch**: `# org-gate: not-a-deploy <reason>` inside the job (or on the comment
+line above it) in the workflow file; the reason is required and every suppression is
+printed as a `::notice`.
 
 ## contract-health (second suite)
 
