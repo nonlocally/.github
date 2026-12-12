@@ -203,7 +203,7 @@ class TestMarkerIsAYamlComment:
         "      - run: |\n          echo '# org-gate: not-a-deploy printed by the script'\n          docker push registry.example.org/a\n",
         "      - run: >-\n          docker push registry.example.org/a\n          # org-gate: not-a-deploy folded scalar text\n",
         "      - run: \"docker push registry.example.org/a\n          # org-gate: not-a-deploy inside a quoted scalar\"\n",
-        "      - run: docker push registry.example.org/a && echo '# org-gate: not-a-deploy echoed'\n",
+        "      - run: \"docker push registry.example.org/a && echo '# org-gate: not-a-deploy echoed'\"\n",
         "      - name: 'x # org-gate: not-a-deploy in a step name'\n        run: docker push registry.example.org/a\n",
     ])
     def test_marker_text_inside_a_scalar_suppresses_nothing(self, tmp_path, step):

@@ -16,10 +16,13 @@ A repository with a `deploy/` directory and NO deploying job at all is reported 
 
 False negatives are accepted and listed on the rule page (a deploy over ssh/rsync, behind
 a script not named for deploying, in a remote reusable workflow, in a composite action).
-A false positive is suppressed in the workflow file, inside the job or on the comment line
-above it:    # org-gate: not-a-deploy <reason>
+A false positive is suppressed in the workflow file, on a YAML comment line of its own
+inside the job or directly above it:    # org-gate: not-a-deploy <reason>
 (for `deploy-outside-ci`, the same line in a file `deploy/.org-gate`).
-The reason is required, and every suppression is printed, so none is silent.
+The reason is required, and every suppression is printed, so none is silent. A marker
+answers only the finding it is written for: a job marked not-a-deploy still counts when
+the CODEOWNERS gate decides whether it applies, and that gate has its own marker, a
+comment line in the CODEOWNERS file:    # org-gate: codeowners-not-required <reason>
 
 Scope: the whole repository's workflows, not the pull request's range — a deploy path that
 already exists is the risk. That is why both gates are ADVISORY until a repository opts in
@@ -38,7 +41,11 @@ import yaml
 ENFORCE_ENV = "ORG_GATE_DEPLOY_ENFORCE"
 DEFAULT_BRANCH_ENV = "ORG_GATE_DEFAULT_BRANCH"
 WORKFLOW_DIR = ".github/workflows"
-MARKER_RE = re.compile(r"#\s*org-gate:\s*not-a-deploy\b(.*)$")
+# A marker is a YAML comment line of its own. Text inside a scalar (a `run:` script that
+# prints or comments the same words) is not a marker: _job_spans blanks those lines.
+MARKER_RE = re.compile(r"^\s*#\s*org-gate:\s*([a-z][a-z-]*)(?![\w-])(.*)$")
+NOT_A_DEPLOY = "not-a-deploy"                    # answers the deploy gate, for one job
+CODEOWNERS_NOT_REQUIRED = "codeowners-not-required"   # answers the CODEOWNERS gate only
 DEPLOY_DIR = "deploy"
 REPO_MARKER_FILE = ".org-gate"
 MARKER_HINT = "if this job does not deploy, say so in the workflow file: `# org-gate: not-a-deploy <reason>`"
@@ -117,7 +124,8 @@ class Suppression:
 @dataclass
 class Report:
     workflow_files: list[str] = field(default_factory=list)
-    deploy_jobs: list[DeployJob] = field(default_factory=list)
+    detected_jobs: list[DeployJob] = field(default_factory=list)   # before any marker
+    deploy_jobs: list[DeployJob] = field(default_factory=list)     # after not-a-deploy markers
     findings: list[Finding] = field(default_factory=list)
     suppressions: list[Suppression] = field(default_factory=list)
     unparsed: list[tuple[str, str]] = field(default_factory=list)
@@ -272,6 +280,24 @@ def _local_callee(job: dict) -> str | None:
     return None
 
 
+def _lines_inside_scalars(node) -> set[int]:
+    """0-based lines that are the continuation of a multi-line scalar (block, folded, quoted)."""
+    inside: set[int] = set()
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, yaml.ScalarNode):
+            start, end = n.start_mark, n.end_mark
+            if end.line > start.line:
+                inside.update(range(start.line + 1, end.line + (1 if end.column > 0 else 0)))
+        elif isinstance(n, yaml.SequenceNode):
+            stack.extend(n.value)
+        elif isinstance(n, yaml.MappingNode):
+            for k, v in n.value:
+                stack.extend((k, v))
+    return inside
+
+
 def _job_spans(text: str) -> dict[str, tuple[int, list[str]]]:
     """job id -> (1-based line of its key, the lines a marker for that job may sit on).
 
@@ -288,6 +314,9 @@ def _job_spans(text: str) -> dict[str, tuple[int, list[str]]]:
     if not isinstance(jobs, yaml.MappingNode):
         return {}
     lines = text.splitlines()
+    for inside in _lines_inside_scalars(root):
+        if inside < len(lines):
+            lines[inside] = ""        # script or string text: never a marker, never a comment
 
     def is_comment(i: int, max_indent: int) -> bool:
         stripped = lines[i].lstrip()
@@ -307,17 +336,17 @@ def _job_spans(text: str) -> dict[str, tuple[int, list[str]]]:
     return spans
 
 
-def _marker(block: list[str]) -> tuple[bool, str]:
-    """(marker present, its reason — empty when the marker gives none)."""
-    present, reason = False, ""
-    for line in block:
-        m = MARKER_RE.search(line)
-        if m:
+def _marker(block: list[str], kind: str = NOT_A_DEPLOY) -> tuple[bool, str, int]:
+    """(a marker of `kind` is present, its reason — empty when it gives none, its index in block)."""
+    present, reason, at = False, "", 0
+    for i, line in enumerate(block):
+        m = MARKER_RE.match(line)
+        if m and m.group(1) == kind:
+            text = m.group(2).strip(" \t:-—.")
+            if re.search(r"\w", text) and not reason:
+                reason, at = text, i
             present = True
-            text = m.group(1).strip(" \t:-—.")
-            if re.search(r"\w", text):
-                reason = reason or text
-    return present, reason
+    return present, reason, at
 
 
 @dataclass
@@ -338,7 +367,7 @@ class _Job:
 
     @property
     def suppressed(self) -> bool:
-        present, reason = _marker(self.block)
+        present, reason, _at = _marker(self.block)
         return present and bool(reason)
 
     def evidence(self) -> tuple[str, ...]:
@@ -401,11 +430,13 @@ def analyse_repo(root: Path, defaults: frozenset[str] | None = None) -> Report:
     for j in jobs:
         if not j.deploys:
             continue
-        present, reason = _marker(j.block)
+        detected = DeployJob(j.path, j.line, j.name, j.evidence())
+        report.detected_jobs.append(detected)
+        present, reason, _at = _marker(j.block)
         if present and reason:
             report.suppressions.append(Suppression(j.path, j.line, j.name, reason))
             continue
-        report.deploy_jobs.append(DeployJob(j.path, j.line, j.name, j.evidence()))
+        report.deploy_jobs.append(detected)
         if present:
             report.findings.append(Finding(j.path, j.line, j.name, "marker-without-reason",
                 f"job '{j.name}' carries `# org-gate: not-a-deploy` without a reason; a marker without a reason suppresses nothing"))
@@ -445,31 +476,55 @@ def _deploy_outside_ci(root: Path, report: Report) -> None:
     marker_file = root / DEPLOY_DIR / REPO_MARKER_FILE
     rel = f"{DEPLOY_DIR}/{REPO_MARKER_FILE}"
     if marker_file.is_file():
-        for n, line in enumerate(marker_file.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            present, reason = _marker([line])
-            if present and reason:
-                report.suppressions.append(Suppression(rel, n, "(repository)", reason))
-                return
+        present, reason, at = _marker(marker_file.read_text(encoding="utf-8", errors="replace").splitlines())
+        if present and reason:
+            report.suppressions.append(Suppression(rel, at + 1, "(repository)", reason))
+            return
     report.findings.append(Finding(f"{DEPLOY_DIR}/", 0, "(repository)", "deploy-outside-ci",
         f"the repository has a `{DEPLOY_DIR}/` directory but no workflow job that deploys: what is in it reaches "
         f"production some other way than a reviewed workflow run — add a deploy workflow, or say why not in "
         f"`{rel}`: `# org-gate: not-a-deploy <reason>`"))
 
 
-def analyse_for_gate(root: Path) -> Report | None:
-    """analyse_repo for a gate test: while advisory, an analysis error is a warning.
+def _guarded(label: str, fn, *args):
+    """Run one gate's whole reading step: while advisory, any error in it is a warning.
 
-    Other repositories run this on every pull request. An error in this module must not
-    turn their pull requests red before they opted in; once a repository enforces, the
-    error is raised, because a gate that cannot look must not pass.
+    Other repositories run these gates on every pull request. Nothing in this module — a
+    defect, an unreadable file, an odd checkout — may turn their pull requests red before
+    they opted in; once a repository enforces, the error is raised, because a gate that
+    cannot look must not pass. Returns None when the step did not complete.
     """
     try:
-        return analyse_repo(root)
+        return fn(*args)
     except Exception as exc:   # noqa: BLE001 — see the docstring: advisory mode only
         if enforce():
             raise
-        print(f"::warning::org-gate deploy analysis did not complete ({type(exc).__name__}: {exc}); nothing was checked")
+        print(f"::warning::org-gate {label} did not complete ({type(exc).__name__}: {exc}); nothing was checked")
         return None
+
+
+def analyse_for_gate(root: Path) -> Report | None:
+    """analyse_repo for a gate test, behind the advisory guard."""
+    return _guarded("deploy analysis", lambda: analyse_repo(root))
+
+
+@dataclass(frozen=True)
+class CodeownersCheck:
+    applies: bool
+    findings: tuple[str, ...] = ()
+    suppression: Suppression | None = None
+
+
+def _codeowners_check(root: Path, report: Report) -> CodeownersCheck:
+    if not codeowners_applies(root, report):
+        return CodeownersCheck(False)
+    return CodeownersCheck(True, tuple(codeowners_findings(root, report)), codeowners_suppression(root))
+
+
+def codeowners_for_gate(root: Path, report: Report) -> CodeownersCheck | None:
+    """Everything the CODEOWNERS gate reads (the deploy/ scan, the CODEOWNERS file), behind
+    the same advisory guard as the analysis."""
+    return _guarded("codeowners check", _codeowners_check, root, report)
 
 
 # ---- CODEOWNERS -----------------------------------------------------------------------
@@ -478,7 +533,24 @@ MAX_DEPLOY_FILES = 200
 
 
 def codeowners_applies(root: Path, report: Report) -> bool:
-    return bool(report.deploy_jobs) or (Path(root) / DEPLOY_DIR).is_dir()
+    """Decided from what was DETECTED, before any not-a-deploy marker: that marker answers
+    the deploy gate for one job and must not switch this gate off as well."""
+    return bool(report.detected_jobs) or (Path(root) / DEPLOY_DIR).is_dir()
+
+
+def _codeowners_located(root: Path) -> str | None:
+    return next((loc for loc in CODEOWNERS_LOCATIONS if (Path(root) / loc).is_file()), None)
+
+
+def codeowners_suppression(root: Path) -> Suppression | None:
+    """This gate's own marker: a `# org-gate: codeowners-not-required <reason>` comment line
+    in the CODEOWNERS file. A not-a-deploy marker is not one."""
+    located = _codeowners_located(root)
+    if located is None:
+        return None
+    lines = (Path(root) / located).read_text(encoding="utf-8", errors="replace").splitlines()
+    present, reason, at = _marker(lines, CODEOWNERS_NOT_REQUIRED)
+    return Suppression(located, at + 1, "(codeowners)", reason) if present and reason else None
 
 
 def _codeowners_rules(text: str) -> list[tuple[re.Pattern, list[str]]]:
@@ -540,20 +612,20 @@ def _paths_needing_owners(root: Path, report: Report) -> list[str]:
 def codeowners_findings(root: Path, report: Report) -> list[str]:
     """Findings for a repository the CODEOWNERS gate applies to ([] when covered)."""
     root = Path(root)
+    if codeowners_suppression(root) is not None:
+        return []
     needing = _paths_needing_owners(root, report)
-    located = next((loc for loc in CODEOWNERS_LOCATIONS if (root / loc).is_file()), None)
-    what = " and ".join(w for w, on in (("deploying workflows", bool(report.deploy_jobs)),
+    located = _codeowners_located(root)
+    what = " and ".join(w for w, on in (("deploying workflows", bool(report.detected_jobs)),
                                         (f"a `{DEPLOY_DIR}/` directory", (root / DEPLOY_DIR).is_dir())) if on)
     if located is None:
         return [f"no CODEOWNERS file ({', '.join(CODEOWNERS_LOCATIONS)}) although the repository has {what}: "
                 f"add entries with an owner for `/{WORKFLOW_DIR}/`" + (f" and `/{DEPLOY_DIR}/`" if (root / DEPLOY_DIR).is_dir() else "")]
-    rules = _codeowners_rules((root / located).read_text(encoding="utf-8", errors="replace"))
-    uncovered = [p for p in needing if not _owners_for(p, rules)]
+    text = (root / located).read_text(encoding="utf-8", errors="replace")
+    uncovered = [p for p in needing if not _owners_for(p, _codeowners_rules(text))]
     if not uncovered:
         return []
     shown = ", ".join(uncovered[:10]) + (f" (+{len(uncovered) - 10} more)" if len(uncovered) > 10 else "")
-    return [f"{located} has no entry with an owner for: {shown}"]
-
-
-def codeowners_suppression(root: Path) -> Suppression | None:
-    return None
+    bare = _marker(text.splitlines(), CODEOWNERS_NOT_REQUIRED)[0]
+    return [f"{located} has no entry with an owner for: {shown}"
+            + (f" (the `# org-gate: {CODEOWNERS_NOT_REQUIRED}` marker without a reason suppresses nothing)" if bare else "")]

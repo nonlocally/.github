@@ -9,8 +9,9 @@ deploy gates read the whole repository's workflows, and are advisory until a rep
 opts in.
 
 This page documents what each gate checks, how it fails, and its escape hatch. The escape
-hatches are `.confidential-allow`, `# gate: allow-placeholder` and
-`# org-gate: not-a-deploy <reason>` — nothing else in this suite has one.
+hatches are `.confidential-allow`, `# gate: allow-placeholder`,
+`# org-gate: not-a-deploy <reason>` and `# org-gate: codeowners-not-required <reason>` —
+nothing else in this suite has one.
 
 ## help-inert
 
@@ -133,8 +134,8 @@ fixing the violation — this gate predates the confidential/placeholder gates a
 **Checks**: (1) a workflow job that deploys runs only from a merge to the default branch —
 not from a pull request or another context no review has cleared — and declares an
 `environment`; a repository with a `deploy/` directory has a workflow job that deploys it.
-(2) a repository with a deploying job or a `deploy/` directory has CODEOWNERS entries
-covering `.github/workflows/` and `deploy/`.
+(2) a repository with a deploying job (marked not-a-deploy or not) or a `deploy/`
+directory has CODEOWNERS entries covering `.github/workflows/` and `deploy/`.
 
 **Scope**: repo-wide, NOT PR-scoped — an existing deploy path is the risk, and a diff
 cannot show it. That is why they are advisory by default.
@@ -145,9 +146,11 @@ pass. The flag comes from the `deploy-enforce` input, threaded exactly like
 `placeholder-enforce` below: a one-line, per-repo opt-in on the consumer's own caller
 (`with: { deploy-enforce: "true" }`).
 
-**Escape hatch**: `# org-gate: not-a-deploy <reason>` inside the job (or on the comment
-line above it) in the workflow file; the reason is required and every suppression is
-printed as a `::notice`.
+**Escape hatch**: one marker per gate, each a comment line of its own with a required
+reason, each printed as its own `::notice`: `# org-gate: not-a-deploy <reason>` inside the
+job (or directly above it) in the workflow file answers the deploy gate for that job only;
+`# org-gate: codeowners-not-required <reason>` in the CODEOWNERS file answers the
+CODEOWNERS gate. Marker text inside a `run:` script is not a marker.
 
 ## contract-health (second suite)
 

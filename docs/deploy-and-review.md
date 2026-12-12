@@ -65,8 +65,10 @@ jobs:
 ```
 
 This is the same per-repository switch as `placeholder-enforce` and `help-enforce`: it
-does not flip every repository at once. While a gate is advisory, an error inside the
-gate's own analysis is a warning too; once enforced, it fails.
+does not flip every repository at once. While a gate is advisory, nothing it does can
+fail a pull request: an error anywhere in its reading (its own analysis, an unreadable
+workflow, CODEOWNERS file or `deploy/` directory) is a warning too. Once enforced, the
+same error fails, because a gate that cannot look must not pass.
 
 ### deploy-via-ci
 
@@ -108,7 +110,8 @@ or — for `push`, `pull_request` and `release` — compares `github.ref` or
 stays.
 
 **Escape hatch — explicit, reviewed, never silent.** A job that matches but does not
-deploy says so in the workflow file, inside the job or on the comment line above it:
+deploy says so in the workflow file, on a YAML comment line of its own, inside the job or
+directly above it:
 
 ```yaml
 jobs:
@@ -117,9 +120,13 @@ jobs:
 ```
 
 The reason is required; a marker without one suppresses nothing and is itself a finding.
-Every suppression is printed as a `::notice` on each run, and the marker is a line in the
-diff for the reviewer. For `deploy-outside-ci` the same line goes in a file
-`deploy/.org-gate`.
+Only a YAML comment counts: the same words inside a `run:` script, a string or a step
+name are script text and suppress nothing. Every suppression is printed as its own
+`::notice` on each run, and the marker is a line in the diff for the reviewer. For
+`deploy-outside-ci` the same line goes in a file `deploy/.org-gate`.
+
+A marker answers only the finding it is written for. It does not switch off the
+CODEOWNERS gate below, which has its own.
 
 **Known gaps (false negatives).** The gate reads workflow files; it cannot see:
 
@@ -142,8 +149,9 @@ diff for the reviewer. For `deploy-outside-ci` the same line goes in a file
 
 **File**: `tests/org-conventions/test_deploy_paths_have_codeowners.py`.
 
-**Applies** when the repository has a deploying job (as defined above, after
-suppressions) or a `deploy/` directory at its root; skips otherwise.
+**Applies** when the repository has a deploying job as detected above — **before** any
+`not-a-deploy` marker, so marking a job does not remove this requirement — or a `deploy/`
+directory at its root; skips otherwise.
 
 **Fails (when enforced)** unless a CODEOWNERS file (`.github/CODEOWNERS`, `CODEOWNERS` or
 `docs/CODEOWNERS`) has an entry with at least one owner covering every workflow file and
@@ -153,6 +161,13 @@ an owner un-assigns. For example:
 ```
 /.github/workflows/  @nonlocally/release-owners
 /deploy/             @nonlocally/release-owners
+```
+
+**Escape hatch.** This gate's own marker, a comment line in the CODEOWNERS file, with a
+required reason, printed as a `::notice` on each run:
+
+```
+# org-gate: codeowners-not-required <reason>
 ```
 
 **Known gaps.** The pattern matching approximates GitHub's. The gate does not check that
