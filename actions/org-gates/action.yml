@@ -13,6 +13,9 @@ inputs:
   help-enforce:
     description: "fail the scripts/--help-is-inert gate instead of warning (measured 43% FP before the read-only and exit-code fixes; advisory until a repo opts in)"
     default: "false"
+  deploy-enforce:
+    description: "fail the deploy gates (deploy only from reviewed CI through an environment; CODEOWNERS for workflow and deploy paths) instead of warning — repo-wide gates, advisory until a repo opts in"
+    default: "false"
 runs:
   using: composite
   steps:
@@ -20,7 +23,7 @@ runs:
       with:
         python-version: ${{ inputs.python-version }}
     - shell: bash
-      run: pip install -q "pytest>=8,<9" "pytest-timeout>=2.3,<3" "pypdf>=5,<6"
+      run: pip install -q "pytest>=8,<9" "pytest-timeout>=2.3,<3" "pypdf>=5,<6" "pyyaml>=6,<7"
     - name: Locate the gate files (they ship with this action — fail loudly if absent)
       id: loc
       shell: bash
@@ -35,7 +38,7 @@ runs:
         org="$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
         d="$org/tests/org-conventions"
         case "$SUITE" in
-          conventions)     files="test_pr_conventions.py test_scripts_help_is_inert.py test_no_confidential_blobs.py test_no_placeholders_added.py";;
+          conventions)     files="test_pr_conventions.py test_scripts_help_is_inert.py test_no_confidential_blobs.py test_no_placeholders_added.py test_deploy_only_from_reviewed_ci.py test_deploy_paths_have_codeowners.py";;
           contract-health) files="test_contract_health.py";;
           *) echo "::error::unknown suite '$SUITE'"; exit 2;;
         esac
@@ -54,6 +57,10 @@ runs:
         GITHUB_BASE_REF: ${{ github.base_ref }}
         ORG_GATE_PLACEHOLDER_ENFORCE: ${{ inputs.placeholder-enforce }}
         ORG_GATE_HELP_ENFORCE: ${{ inputs.help-enforce }}
+        ORG_GATE_DEPLOY_ENFORCE: ${{ inputs.deploy-enforce }}
+        # The deploy gate compares `push` branch filters with the repository's default
+        # branch; empty (an event without a repository payload) falls back to main/master.
+        ORG_GATE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         GATE_FILES: ${{ steps.loc.outputs.files }}
         GATE_ROOTDIR: ${{ steps.loc.outputs.org }}/tests/org-conventions
       # GATE_FILES is deliberately unquoted — it is a space-separated file list

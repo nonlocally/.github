@@ -201,8 +201,14 @@ class TestGuards:
         # so a ref guard says nothing about them.
         ("github.ref == 'refs/heads/main'", "pull_request_target", False),
         ("github.ref == 'refs/heads/main'", "issue_comment", False),
-        # An `||` makes the expression something this heuristic does not evaluate.
+        # The common idiom: a disjunction made only of event-name comparisons is read as a set.
+        ("(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'", "pull_request", True),
+        ("github.event_name == 'push' || github.event_name == 'workflow_dispatch'", "release", True),
         ("github.event_name == 'push' || github.event_name == 'pull_request'", "pull_request", False),
+        ("(github.event_name == 'push' || github.event_name == 'pull_request') && success()", "pull_request", False),
+        # Any other `||` makes the expression something this heuristic does not evaluate.
+        ("github.event_name == 'push' || github.actor == 'someone'", "pull_request", False),
+        ("github.event_name != 'pull_request' || inputs.force", "pull_request", False),
         ("github.ref == 'refs/heads/develop'", "pull_request", False),
         ("success()", "pull_request", False),
         ("", "pull_request", False),
@@ -245,6 +251,38 @@ class TestOddShapes:
     def test_a_string_branch_filter_is_read_as_one_branch(self, tmp_path):
         text = "on: {push: {branches: main}}\njobs:\n  d:\n    runs-on: x\n    environment: prod\n    steps:\n      - run: echo\n"
         assert analyse_repo(_repo(tmp_path, files={".github/workflows/w.yml": text})).findings == []
+
+
+class TestDeployOutsideCi:
+    """A `deploy/` directory that no workflow job deploys is deployed some other way."""
+
+    CI_ONLY = {".github/workflows/ci.yml": "on: pull_request\njobs:\n  t:\n    runs-on: x\n    steps:\n      - run: pytest\n"}
+
+    def test_a_deploy_directory_without_any_deploying_job_is_a_finding(self, tmp_path):
+        report = analyse_repo(_repo(tmp_path, files={**self.CI_ONLY, "deploy/web.yaml": "kind: Deployment\n"}))
+        (f,) = report.findings
+        assert (f.code, f.path, f.line) == ("deploy-outside-ci", "deploy/", 0)
+        assert "deploy/.org-gate" in f.message
+
+    def test_a_deploying_job_answers_it(self, tmp_path):
+        report = analyse_repo(_repo(tmp_path, "compliant.yml", files={"deploy/web.yaml": "kind: Deployment\n"}))
+        assert report.findings == []
+
+    def test_no_deploy_directory_no_finding(self, tmp_path):
+        assert analyse_repo(_repo(tmp_path, files=self.CI_ONLY)).findings == []
+
+    def test_a_reasoned_marker_file_suppresses_it_and_is_reported(self, tmp_path):
+        report = analyse_repo(_repo(tmp_path, files={
+            **self.CI_ONLY, "deploy/web.yaml": "kind: Deployment\n",
+            "deploy/.org-gate": "# org-gate: not-a-deploy applied by the cluster's controller from the default branch\n"}))
+        assert report.findings == []
+        (s,) = report.suppressions
+        assert (s.path, s.line) == ("deploy/.org-gate", 1) and "controller" in s.reason
+
+    def test_a_marker_file_without_a_reason_suppresses_nothing(self, tmp_path):
+        report = analyse_repo(_repo(tmp_path, files={
+            **self.CI_ONLY, "deploy/web.yaml": "kind: Deployment\n", "deploy/.org-gate": "# org-gate: not-a-deploy\n"}))
+        assert [f.code for f in report.findings] == ["deploy-outside-ci"] and report.suppressions == []
 
 
 # ---- CODEOWNERS -----------------------------------------------------------------------
@@ -331,6 +369,18 @@ class TestRollout:
         monkeypatch.setenv("ORG_GATE_DEPLOY_ENFORCE", "true")
         trigger_gate.test_deploying_jobs_run_only_from_reviewed_ci_through_an_environment()
         assert "::warning" not in capsys.readouterr().out
+
+    def test_trigger_gate_annotates_a_repository_level_finding_without_a_line(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setenv("REPO_ROOT", str(_repo(tmp_path, files={"deploy/web.yaml": "kind: Deployment\n"})))
+        trigger_gate.test_deploying_jobs_run_only_from_reviewed_ci_through_an_environment()
+        assert "::warning::org-gate deploy [deploy-outside-ci]" in capsys.readouterr().out
+
+    def test_evidence_is_listed_once(self, tmp_path):
+        text = ("on:\n  push:\n    branches: [main]\njobs:\n  j:\n    runs-on: x\n    steps:\n"
+                "      - run: docker push a\n      - run: docker push b\n")
+        report = analyse_repo(_repo(tmp_path, files={".github/workflows/w.yml": text}))
+        assert report.deploy_jobs[0].evidence == ("docker push",)
+        assert report.findings[0].message.count("docker push") == 1
 
     def test_trigger_gate_reports_the_work_it_did(self, tmp_path, monkeypatch, capsys):
         # A gate that prints nothing when it finds nothing cannot be told from one that
