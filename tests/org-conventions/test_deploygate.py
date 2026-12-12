@@ -9,13 +9,15 @@ Run locally: pytest tests/org-conventions/test_deploygate.py -v --timeout=30
 """
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
 import pytest
 
 import _deploygate
-from _deploygate import analyse_repo, codeowners_applies, codeowners_findings, enforce, guard_excludes
+from _deploygate import (analyse_repo, codeowners_applies, codeowners_findings, codeowners_suppression,
+                         enforce, guard_excludes)
 import test_deploy_only_from_reviewed_ci as trigger_gate
 import test_deploy_paths_have_codeowners as owners_gate
 
@@ -190,6 +192,34 @@ class TestSuppressionMarker:
         assert report.findings == [] and [s.job for s in report.suppressions] == ["a"]
 
 
+class TestMarkerIsAYamlComment:
+    """The marker counts only as a YAML comment line of its own — never as script text."""
+
+    WF = ("on: pull_request\njobs:\n  a:\n    runs-on: x\n    steps:\n{step}")
+
+    @pytest.mark.parametrize("step", [
+        # a shell comment inside a block scalar is script text, not a YAML comment
+        "      - run: |\n          # org-gate: not-a-deploy the script says so itself\n          docker push registry.example.org/a\n",
+        "      - run: |\n          echo '# org-gate: not-a-deploy printed by the script'\n          docker push registry.example.org/a\n",
+        "      - run: >-\n          docker push registry.example.org/a\n          # org-gate: not-a-deploy folded scalar text\n",
+        "      - run: \"docker push registry.example.org/a\n          # org-gate: not-a-deploy inside a quoted scalar\"\n",
+        "      - run: docker push registry.example.org/a && echo '# org-gate: not-a-deploy echoed'\n",
+        "      - name: 'x # org-gate: not-a-deploy in a step name'\n        run: docker push registry.example.org/a\n",
+    ])
+    def test_marker_text_inside_a_scalar_suppresses_nothing(self, tmp_path, step):
+        report = analyse_repo(_repo(tmp_path, files={".github/workflows/w.yml": self.WF.format(step=step)}))
+        assert report.suppressions == [], step
+        assert {f.code for f in report.findings} == {"no-environment", "unreviewed-trigger"}, step
+
+    def test_a_comment_line_after_a_block_scalar_is_still_a_comment(self, tmp_path):
+        # Positive control for the exclusion above: it must not swallow real comments
+        # that merely follow a block scalar inside the same job.
+        step = ("      - run: |\n          docker push localhost:5000/a\n"
+                "      # org-gate: not-a-deploy local registry only\n      - run: echo done\n")
+        report = analyse_repo(_repo(tmp_path, files={".github/workflows/w.yml": self.WF.format(step=step)}))
+        assert report.findings == [] and [s.reason for s in report.suppressions] == ["local registry only"]
+
+
 class TestGuards:
     @pytest.mark.parametrize("expr,event,excluded", [
         ("github.event_name == 'push' && github.ref == 'refs/heads/main'", "pull_request", True),
@@ -341,6 +371,59 @@ class TestCodeowners:
         assert "deploy/k8s/web.yaml" in finding and "deploy/run.sh" not in finding
 
 
+class TestSuppressionsAreSeparate:
+    """A marker answers the one finding it is written for, never another gate's."""
+
+    def test_a_job_marked_not_a_deploy_still_requires_codeowners(self, tmp_path):
+        root = _repo(tmp_path, "suppressed.yml")
+        report = analyse_repo(root)
+        assert report.deploy_jobs == [] and len(report.suppressions) == 1      # gate 1: suppressed
+        assert codeowners_applies(root, report) is True                         # gate 2: still asked
+        assert "no CODEOWNERS file" in codeowners_findings(root, report)[0]
+
+    def test_the_deploy_directory_marker_does_not_remove_the_codeowners_requirement(self, tmp_path):
+        root = _repo(tmp_path, files={"deploy/web.yaml": "kind: Deployment\n",
+                                      "deploy/.org-gate": "# org-gate: not-a-deploy applied by the cluster controller\n"})
+        report = analyse_repo(root)
+        assert report.findings == []
+        assert codeowners_applies(root, report) is True and codeowners_findings(root, report)
+
+    def test_the_codeowners_gate_has_its_own_marker_with_a_reason(self, tmp_path):
+        root = _repo(tmp_path, "compliant.yml", files={
+            "CODEOWNERS": "# org-gate: codeowners-not-required single-maintainer archive, no second reader exists\n"})
+        report = analyse_repo(root)
+        assert codeowners_findings(root, report) == []
+        s = codeowners_suppression(root)
+        assert (s.path, s.line) == ("CODEOWNERS", 1) and s.reason.startswith("single-maintainer archive")
+        # ...and it answers only the CODEOWNERS gate: the deploy gate is unchanged by it.
+        assert [j.job for j in report.deploy_jobs] == ["deploy"]
+
+    def test_the_codeowners_marker_without_a_reason_suppresses_nothing(self, tmp_path):
+        root = _repo(tmp_path, "compliant.yml", files={"CODEOWNERS": "# org-gate: codeowners-not-required\n"})
+        (finding,) = codeowners_findings(root, analyse_repo(root))
+        assert ".github/workflows/compliant.yml" in finding and "without a reason" in finding
+        assert codeowners_suppression(root) is None
+
+    def test_a_not_a_deploy_marker_in_codeowners_does_not_suppress_the_codeowners_gate(self, tmp_path):
+        root = _repo(tmp_path, "compliant.yml", files={"CODEOWNERS": "# org-gate: not-a-deploy wrong marker for this gate\n"})
+        assert codeowners_findings(root, analyse_repo(root)) and codeowners_suppression(root) is None
+
+    def test_each_suppression_gets_its_own_notice_from_its_own_gate(self, tmp_path, monkeypatch, capsys):
+        two_jobs = ("on: pull_request\njobs:\n  a:\n    # org-gate: not-a-deploy local registry a\n    runs-on: x\n"
+                    "    steps:\n      - run: docker push localhost:5000/a\n  b:\n    # org-gate: not-a-deploy local registry b\n"
+                    "    runs-on: x\n    steps:\n      - run: docker push localhost:5000/b\n")
+        monkeypatch.setenv("REPO_ROOT", str(_repo(tmp_path, files={
+            ".github/workflows/w.yml": two_jobs,
+            "CODEOWNERS": "# org-gate: codeowners-not-required one maintainer only\n"})))
+        monkeypatch.setenv("ORG_GATE_DEPLOY_ENFORCE", "true")
+        trigger_gate.test_deploying_jobs_run_only_from_reviewed_ci_through_an_environment()
+        first = [l for l in capsys.readouterr().out.splitlines() if l.startswith("::notice")]
+        assert len(first) == 2 and "job 'a'" in first[0] and "registry a" in first[0] and "job 'b'" in first[1]
+        owners_gate.test_deploy_and_workflow_paths_have_codeowners()
+        second = [l for l in capsys.readouterr().out.splitlines() if l.startswith("::notice")]
+        assert len(second) == 1 and "file=CODEOWNERS,line=1" in second[0] and "one maintainer only" in second[0]
+
+
 # ---- the gates: advisory by default, failing only when a repository opts in -----------
 class TestRollout:
     def test_enforce_reads_the_same_values_as_the_other_gates(self, monkeypatch):
@@ -427,3 +510,56 @@ class TestRollout:
         monkeypatch.setenv("ORG_GATE_DEPLOY_ENFORCE", "true")
         with pytest.raises(RuntimeError, match="analysis broke"):
             gate()
+
+
+class TestCodeownersGateIsAdvisoryToo:
+    """Review finding: everything the CODEOWNERS gate does sits behind the advisory guard."""
+
+    @pytest.fixture
+    def unreadable_codeowners(self, tmp_path, monkeypatch):
+        if os.geteuid() == 0:
+            pytest.skip("root reads a mode-000 file; the injected-error test below covers this path")
+        root = _repo(tmp_path, "compliant.yml", files={"CODEOWNERS": "* @org/maintainers\n", "deploy/web.yaml": "x: 1\n"})
+        (root / "CODEOWNERS").chmod(0)
+        monkeypatch.setenv("REPO_ROOT", str(root))
+        yield root
+        (root / "CODEOWNERS").chmod(0o644)
+
+    def test_an_unreadable_codeowners_file_is_a_warning_while_advisory(self, unreadable_codeowners, capsys):
+        owners_gate.test_deploy_and_workflow_paths_have_codeowners()
+        out = capsys.readouterr().out
+        assert "::warning::org-gate codeowners check did not complete (PermissionError" in out
+
+    def test_an_unreadable_codeowners_file_raises_once_enforced(self, unreadable_codeowners, monkeypatch):
+        monkeypatch.setenv("ORG_GATE_DEPLOY_ENFORCE", "true")
+        with pytest.raises(PermissionError):
+            owners_gate.test_deploy_and_workflow_paths_have_codeowners()
+
+    @pytest.mark.parametrize("broken_name", ["_paths_needing_owners", "codeowners_applies", "codeowners_suppression"])
+    def test_an_error_anywhere_in_the_codeowners_path_is_advisory_then_raised(self, tmp_path, monkeypatch, capsys, broken_name):
+        # Fault injection for the deploy/ scan and the applicability check, which a mode
+        # bit cannot make fail portably.
+        def broken(*_args, **_kwargs):
+            raise OSError("scan broke")
+        monkeypatch.setenv("REPO_ROOT", str(_repo(tmp_path, "compliant.yml", files={"deploy/web.yaml": "x: 1\n"})))
+        monkeypatch.setattr(_deploygate, broken_name, broken)
+        owners_gate.test_deploy_and_workflow_paths_have_codeowners()
+        assert "::warning::org-gate codeowners check did not complete (OSError: scan broke)" in capsys.readouterr().out
+        monkeypatch.setenv("ORG_GATE_DEPLOY_ENFORCE", "true")
+        with pytest.raises(OSError, match="scan broke"):
+            owners_gate.test_deploy_and_workflow_paths_have_codeowners()
+
+    def test_an_unreadable_marker_file_is_advisory_in_the_deploy_gate(self, tmp_path, monkeypatch, capsys):
+        if os.geteuid() == 0:
+            pytest.skip("root reads a mode-000 file")
+        root = _repo(tmp_path, files={"deploy/web.yaml": "x: 1\n", "deploy/.org-gate": "# org-gate: not-a-deploy r\n"})
+        (root / "deploy" / ".org-gate").chmod(0)
+        monkeypatch.setenv("REPO_ROOT", str(root))
+        try:
+            trigger_gate.test_deploying_jobs_run_only_from_reviewed_ci_through_an_environment()
+            assert "::warning::org-gate deploy analysis did not complete (PermissionError" in capsys.readouterr().out
+            monkeypatch.setenv("ORG_GATE_DEPLOY_ENFORCE", "true")
+            with pytest.raises(PermissionError):
+                trigger_gate.test_deploying_jobs_run_only_from_reviewed_ci_through_an_environment()
+        finally:
+            (root / "deploy" / ".org-gate").chmod(0o644)

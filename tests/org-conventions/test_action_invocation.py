@@ -120,3 +120,24 @@ def test_action_invocation_fails_the_deploy_gates_once_a_repo_opts_in(tmp_path: 
     for gate in ("test_deploy_only_from_reviewed_ci.py", "test_deploy_paths_have_codeowners.py"):
         proc = _run_gate_like_the_action(HERE / gate, root, ORG_GATE_DEPLOY_ENFORCE="true")
         assert proc.returncode == 1, proc.stdout[-2000:] + proc.stderr[-2000:]
+
+
+def test_action_invocation_stays_green_on_an_unreadable_codeowners_until_a_repo_opts_in(tmp_path: Path):
+    # Review finding: the CODEOWNERS read ran outside the advisory guard, so an OSError
+    # failed a caller that had not opted in. Both gates, the action's own pytest line.
+    if os.geteuid() == 0:
+        pytest.skip("root reads a mode-000 file")
+    root = _pr_repo(tmp_path, {".github/workflows/ship.yml": PR_DEPLOY_WORKFLOW, "deploy/web.yaml": "kind: Deployment\n",
+                               "CODEOWNERS": "* @org/maintainers\n"})
+    (root / "CODEOWNERS").chmod(0)
+    try:
+        for gate in ("test_deploy_only_from_reviewed_ci.py", "test_deploy_paths_have_codeowners.py"):
+            proc = _run_gate_like_the_action(HERE / gate, root)
+            assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
+            assert "::warning" in proc.stdout
+        proc = _run_gate_like_the_action(HERE / "test_deploy_paths_have_codeowners.py", root)
+        assert "org-gate codeowners check did not complete (PermissionError" in proc.stdout
+        proc = _run_gate_like_the_action(HERE / "test_deploy_paths_have_codeowners.py", root, ORG_GATE_DEPLOY_ENFORCE="true")
+        assert proc.returncode == 1 and "PermissionError" in proc.stdout
+    finally:
+        (root / "CODEOWNERS").chmod(0o644)

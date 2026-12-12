@@ -553,3 +553,7 @@ def codeowners_findings(root: Path, report: Report) -> list[str]:
         return []
     shown = ", ".join(uncovered[:10]) + (f" (+{len(uncovered) - 10} more)" if len(uncovered) > 10 else "")
     return [f"{located} has no entry with an owner for: {shown}"]
+
+
+def codeowners_suppression(root: Path) -> Suppression | None:
+    return None
