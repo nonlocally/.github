@@ -66,12 +66,14 @@ def _pr_repo(tmp_path: Path, pr_files: dict[str, str]) -> Path:
     return root
 
 
-def _run_gate_like_the_action(gate_file: Path, root: Path) -> subprocess.CompletedProcess:
+def _run_gate_like_the_action(gate_file: Path, root: Path, **extra_env: str) -> subprocess.CompletedProcess:
     env = {
         **{k: v for k, v in os.environ.items() if k not in ("PR_BASE_SHA", "BASE_REF", "PR_BASE_REF",
-                                                           "ORG_GATE_PLACEHOLDER_ENFORCE", "ORG_GATE_HELP_ENFORCE")},
+                                                           "ORG_GATE_PLACEHOLDER_ENFORCE", "ORG_GATE_HELP_ENFORCE",
+                                                           "ORG_GATE_DEPLOY_ENFORCE", "ORG_GATE_DEFAULT_BRANCH")},
         "REPO_ROOT": str(root),
         "GITHUB_BASE_REF": "main",
+        **extra_env,
     }
     return subprocess.run(action_pytest_argv(gate_file), cwd=root, env=env, capture_output=True, text=True, timeout=120)
 
@@ -94,3 +96,27 @@ def test_action_invocation_surfaces_the_help_gate_warning(tmp_path: Path):
     assert "::warning file=" in proc.stdout and "deploy.sh --help invoked mutating tools" in proc.stdout, (
         "the advisory annotation was built but never reached the job log:\n" + proc.stdout[-3000:]
     )
+
+
+PR_DEPLOY_WORKFLOW = (
+    "on: pull_request\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
+    "      - run: kubectl apply -f deploy/web.yaml\n"
+)
+
+
+def test_action_invocation_surfaces_the_deploy_gate_warnings_and_passes(tmp_path: Path):
+    # The rollout promise for the deploy gates: a consumer that changes nothing sees
+    # annotations and a GREEN job. Both gate files, run exactly as the action runs them.
+    root = _pr_repo(tmp_path, {".github/workflows/ship.yml": PR_DEPLOY_WORKFLOW, "deploy/web.yaml": "kind: Deployment\n"})
+    for gate, needle in (("test_deploy_only_from_reviewed_ci.py", "::warning file=.github/workflows/ship.yml,line=3::"),
+                         ("test_deploy_paths_have_codeowners.py", "no CODEOWNERS file")):
+        proc = _run_gate_like_the_action(HERE / gate, root)
+        assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]  # advisory: passes
+        assert needle in proc.stdout, "the advisory annotation never reached the job log:\n" + proc.stdout[-3000:]
+
+
+def test_action_invocation_fails_the_deploy_gates_once_a_repo_opts_in(tmp_path: Path):
+    root = _pr_repo(tmp_path, {".github/workflows/ship.yml": PR_DEPLOY_WORKFLOW, "deploy/web.yaml": "kind: Deployment\n"})
+    for gate in ("test_deploy_only_from_reviewed_ci.py", "test_deploy_paths_have_codeowners.py"):
+        proc = _run_gate_like_the_action(HERE / gate, root, ORG_GATE_DEPLOY_ENFORCE="true")
+        assert proc.returncode == 1, proc.stdout[-2000:] + proc.stderr[-2000:]

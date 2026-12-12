@@ -1,0 +1,10 @@
+# Fixture: deploys on a push to any branch, and on a tag.
+name: ship
+on:
+  push:
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: terraform apply -auto-approve
