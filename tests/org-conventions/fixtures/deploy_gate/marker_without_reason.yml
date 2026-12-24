@@ -1,0 +1,10 @@
+# Fixture: the marker with no reason does not suppress anything.
+name: ci
+on:
+  pull_request:
+jobs:
+  image-test:
+    # org-gate: not-a-deploy
+    runs-on: ubuntu-latest
+    steps:
+      - run: docker push localhost:5000/app:test

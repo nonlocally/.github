@@ -39,6 +39,6 @@ def test_enforce_inputs_are_strings_so_consumers_can_pass_the_documented_quoted_
     # The docs tell a consumer to pass `placeholder-enforce: "true"` — a string. If the type
     # were `boolean`, GitHub would reject that quoted value at the call site.
     inputs = _workflow_call_inputs()
-    for name in ("placeholder-enforce", "help-enforce"):
+    for name in ("placeholder-enforce", "help-enforce", "deploy-enforce"):
         assert inputs[name]["type"] == "string", f"{name} must be a string input"
         assert inputs[name]["default"] == "false"

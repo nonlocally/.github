@@ -65,3 +65,39 @@ def test_repo_tests_job_skips_when_a_caller_passes_no_test_dirs():
     # the duplicate run must then not start at all.
     job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["repo-tests"]
     assert "".join(str(job.get("if", "")).split()) == "inputs.test-dirs!=''"
+
+
+def test_the_deploy_gates_are_registered_in_the_conventions_suite():
+    # Registered where every consumer already runs them: a new suite would need a new job
+    # in each caller before anything ran at all.
+    conventions = _suite_files()["conventions"]
+    for name in ("test_deploy_only_from_reviewed_ci.py", "test_deploy_paths_have_codeowners.py"):
+        assert name in conventions, f"{name} is not run by the conventions suite"
+
+
+def test_deploy_enforce_is_threaded_from_the_caller_to_the_gate_process():
+    # consumer -> org-checks.yml (workflow_call input) -> actions/org-gates (input) -> env.
+    # A break anywhere leaves the gates advisory for ever, however a caller sets the flag.
+    doc = yaml.safe_load(WORKFLOW.read_text())
+    assert "deploy-enforce" in doc.get("on", doc.get(True))["workflow_call"]["inputs"]
+    step = next(s for s in doc["jobs"]["org-conventions"]["steps"] if "org-gates" in s.get("uses", ""))
+    assert "".join(step["with"]["deploy-enforce"].split()) == "${{inputs.deploy-enforce}}"
+    action = yaml.safe_load(ACTION.read_text())
+    assert action["inputs"]["deploy-enforce"]["default"] == "false"
+    env = next(s for s in action["runs"]["steps"] if "GATE_FILES" in s.get("env", {}))["env"]
+    assert "".join(env["ORG_GATE_DEPLOY_ENFORCE"].split()) == "${{inputs.deploy-enforce}}"
+    assert "".join(env["ORG_GATE_DEFAULT_BRANCH"].split()) == "${{github.event.repository.default_branch}}"
+
+
+def test_the_action_installs_what_the_deploy_gates_import():
+    # The gates read workflow files with PyYAML; the action installs its own dependencies
+    # and a consumer installs nothing, so the package must be on the action's pip line.
+    assert re.search(r"pip install[^\n]*pyyaml", ACTION.read_text(), re.I)
+
+
+def test_the_deploy_rule_is_linked_from_the_readme_and_the_gates_page():
+    for page in (ROOT / "README.md", ROOT / "docs" / "org-gates.md"):
+        assert "deploy-and-review.md" in page.read_text(), f"{page.name} does not link the deploy and review rule"
+    rule = (ROOT / "docs" / "deploy-and-review.md").read_text()
+    for needle in ("org-gate: not-a-deploy", "deploy-enforce", "CODEOWNERS", "Settings only an organisation owner can apply"):
+        assert needle in rule, f"the rule page does not mention {needle!r}"

@@ -1,0 +1,10 @@
+# Fixture: a reusable deploy workflow. Its trigger context is whatever its caller's is.
+name: reusable deploy
+on:
+  workflow_call:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: flyctl deploy --remote-only
