@@ -159,3 +159,20 @@ splits it into separate arguments (so an argument cannot itself contain a space)
 
 **Skips when**: `test-dirs` is empty. A caller whose own required job already runs its tests
 should leave it empty rather than run the suite twice.
+
+## Merge green pull requests yourself (mandatory, org-wide)
+
+A pull request that is green and approved by the sufficient set is merged by the lane that authored it. Do not leave it waiting for the maintainer: waiting causes dependency drift between pull requests.
+
+**Who merges:** the author lane. Other contributors encourage the author lane to merge; they don't merge it for that lane. A repository whose own rules name a coordinator or integrator keeps that rule.
+
+**The sufficient set (all of these must hold):**
+1. Every reported check is green on the pull request's current head commit. A pending check counts as not green.
+2. The repository's required independent review allows that exact head.
+3. No reviewer's latest review requests changes, and nobody approves over one.
+4. Branch protection is satisfied normally: no admin override, no bypass, no force-push.
+5. The author is not the approver.
+
+**How:** squash-merge one pull request at a time (or merge commits where the repository's integration pattern needs them), then rebase or retest the dependants.
+
+**Still the maintainer's decision, even after a green merge:** deployments and cutovers; creating or rotating credentials; access grants; anything that moves money; publishing or other outward actions; overriding a review that requests changes or a gate that denies.
