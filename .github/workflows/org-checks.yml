@@ -28,6 +28,11 @@ on:
         required: false
         default: "false"
         type: string
+      tcb-rigor:
+        description: "auto (default) grades Lean/TCB repos fail-closed and skips others; true forces grading; false skips"
+        required: false
+        default: "auto"
+        type: string
 
 permissions:
   contents: read
@@ -66,6 +71,20 @@ jobs:
         with:
           suite: contract-health
           python-version: ${{ inputs.python-version }}
+
+  tcb-rigor:
+    name: TCB rigor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1 (node24)
+
+      - uses: nonlocally/.github/actions/org-gates@main
+        with:
+          suite: tcb-rigor
+          python-version: ${{ inputs.python-version }}
+          tcb-rigor: ${{ inputs.tcb-rigor }}
 
   repo-tests:
     name: Repo tests

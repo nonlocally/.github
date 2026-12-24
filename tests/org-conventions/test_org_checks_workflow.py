@@ -42,3 +42,5 @@ def test_enforce_inputs_are_strings_so_consumers_can_pass_the_documented_quoted_
     for name in ("placeholder-enforce", "help-enforce"):
         assert inputs[name]["type"] == "string", f"{name} must be a string input"
         assert inputs[name]["default"] == "false"
+    assert inputs["tcb-rigor"]["type"] == "string"
+    assert inputs["tcb-rigor"]["default"] == "auto"
