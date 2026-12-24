@@ -2,7 +2,7 @@ name: Org gates
 description: Run the nonlocally org-convention gates against the calling repo's checkout. The gate files travel with this action — no token needed.
 inputs:
   suite:
-    description: "conventions | contract-health"
+    description: "conventions | contract-health | tcb-rigor"
     required: true
   python-version:
     description: "Python to run pytest with"
@@ -13,6 +13,9 @@ inputs:
   help-enforce:
     description: "fail the scripts/--help-is-inert gate instead of warning (measured 43% FP before the read-only and exit-code fixes; advisory until a repo opts in)"
     default: "false"
+  tcb-rigor:
+    description: "auto (default) grades Lean/TCB checkouts and skips others; true forces grading; false skips"
+    default: "auto"
 runs:
   using: composite
   steps:
@@ -37,6 +40,7 @@ runs:
         case "$SUITE" in
           conventions)     files="test_pr_conventions.py test_scripts_help_is_inert.py test_no_confidential_blobs.py test_no_placeholders_added.py";;
           contract-health) files="test_contract_health.py";;
+          tcb-rigor)       files="test_tcb_rigor_gate.py";;
           *) echo "::error::unknown suite '$SUITE'"; exit 2;;
         esac
         for f in $files; do
@@ -54,6 +58,7 @@ runs:
         GITHUB_BASE_REF: ${{ github.base_ref }}
         ORG_GATE_PLACEHOLDER_ENFORCE: ${{ inputs.placeholder-enforce }}
         ORG_GATE_HELP_ENFORCE: ${{ inputs.help-enforce }}
+        ORG_GATE_TCB_RIGOR: ${{ inputs.tcb-rigor }}
         GATE_FILES: ${{ steps.loc.outputs.files }}
         GATE_ROOTDIR: ${{ steps.loc.outputs.org }}/tests/org-conventions
       # GATE_FILES is deliberately unquoted — it is a space-separated file list

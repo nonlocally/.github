@@ -6,6 +6,10 @@ every pull request. All four are **scoped to the PR's own range** — the diff b
 PR's base and head — never a full-repo sweep, so pre-existing debt in a repo only surfaces
 when a PR actually touches it (see `tests/org-conventions/_orggate.py`).
 
+Two further suites are repo-wide rather than PR-scoped: `contract-health` and
+`tcb-rigor`. `tcb-rigor` auto-detects Lean/TCB checkouts, skips every other
+repository, and fail-closes on a seven-point Trusted Computing Base rubric.
+
 This page documents what each gate checks, how it fails, and its escape hatch. The escape
 hatches are `.confidential-allow` and `# gate: allow-placeholder` — nothing else in this
 suite has one.
@@ -124,7 +128,7 @@ fixing the violation — this gate predates the confidential/placeholder gates a
 
 **File**: `tests/org-conventions/test_contract_health.py`, selected with
 `suite: contract-health` on `actions/org-gates` (the `conventions` suite above is the
-default; these are the only two suites the action accepts).
+default; the action also accepts `tcb-rigor`).
 
 **Checks**: that a repo carrying `tests/` also carries `tests/contracts/` with at least one
 `test_*.py`, and that a Python repo configuring `[tool.pytest…]` also configures
@@ -144,12 +148,75 @@ action must reference no `secrets.*`, must not interpolate caller input into a `
 and every suite it accepts must appear on this page). This repo has no `pyproject.toml`, so
 the mutmut checks skip. `self-check.yml` runs this gate against the repo itself.
 
+## tcb-rigor (TCB Rigor Gate)
+
+**File**: `tests/org-conventions/test_tcb_rigor_gate.py`, selected with
+`suite: tcb-rigor` on `actions/org-gates`. The checker itself is
+`scripts/tcb_rigor.py`. Positive and negative contracts live in
+`tests/org-conventions/test_tcb_rigor.py` and
+`tests/contracts/test_tcb_rigor_contracts.py`.
+
+**Checks**: the seven-point fail-closed Trusted Computing Base rubric mirrored
+from `Englund-Garage/axiomatic-world-model` and `Englund-Garage/LeanEDA`:
+
+1. **Pinned Layer 1 TCB import** — `lake-manifest.json` / lakefile pins
+   `Englund-Garage/axiomatic-world-model` or `Englund-Garage/LeanEDA` at a
+   40-character git revision (Layer 1 packages themselves are exempt). A
+   physics module that imports Mathlib and no Layer 1 TCB module is a
+   Mathlib-only physics island and fails.
+2. **Gate E2 compliance** — no `sorry`/`admit`; no un-derived ad-hoc formula
+   `def`s returning `Real`/`ℝ`/`Float`; an explicit `ValidityRegime` is
+   declared.
+3. **SHA-256 oracle certificate binding** — no `axiom` declarations; a
+   hardcoded decimal inequality must be linked to a 64-hex SHA-256 oracle
+   certificate recorded in `TCB.md`, Lean sources, or provenance.
+4. **`#print axioms` on every top-level theorem** — each `theorem`/`lemma`
+   has a matching `#print axioms` line; zero `sorry`; zero `native_decide`.
+   Allowed kernel axioms remain `[propext, Classical.choice, Quot.sound]`.
+5. **Independent `leanchecker` replay** — CI or scripts invoke `leanchecker`.
+6. **Planted negative control** — CI, scripts, or tests wire a planted
+   negative control (`ci_negative_controls`, `negative_control`, or
+   `planted_negative`).
+7. **`TCB.md` proof-carrying summary + review-only provenance staging** —
+   `TCB.md` states what is proved and what is assumed; provenance is staged
+   (`provenance.json`, `provenance/`, or `staged-writes/`) and marked
+   review-only.
+
+**Scope**: repo-wide, not PR-scoped. Auto-detect looks for `lean-toolchain`,
+`lakefile.toml` / `lakefile.lean`, `TCB.md`, or any `.lean` source outside
+`.lake/`. A checkout with none of those **skips** and stays green.
+
+**Fails when**: the checkout is in scope and any of the seven points is
+missing. The checker is fail-closed: absent evidence is a finding, not a pass.
+
+**`tcb-rigor` toggle** (same consumer → `org-checks.yml` → action → env path
+as `placeholder-enforce`):
+
+- `"auto"` (default) — detect Lean/TCB trees, skip others, fail closed in scope
+- `"true"` — force grading even without Lean markers
+- `"false"` — skip, for a Lean library that is not a TCB consumer
+
+```yaml
+jobs:
+  org-checks:
+    uses: nonlocally/.github/.github/workflows/org-checks.yml@main
+    with:
+      tcb-rigor: "auto"
+```
+
+**Escape hatch**: set `tcb-rigor: "false"` on the caller. There is no
+per-line marker.
+
+**This repo's own compliance**: `nonlocally/.github` is not a Lean/TCB tree,
+so the gate skips here. `self-check.yml` still runs the suite so the skip
+path stays live.
+
 
 ---
 
 ## repo-tests (optional job)
 
-**Where**: the `repo-tests` job of `.github/workflows/org-checks.yml`, not part of either suite.
+**Where**: the `repo-tests` job of `.github/workflows/org-checks.yml`, not part of the gate suites.
 
 **Inputs**: `test-dirs` (space-separated directories, default empty) and `pytest-extra-args`
 (default empty). For each directory in `test-dirs` that exists, the job runs
