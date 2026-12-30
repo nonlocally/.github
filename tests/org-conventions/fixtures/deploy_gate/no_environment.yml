@@ -1,0 +1,12 @@
+# Fixture: the trigger is right, but the job declares no environment, so no required
+# reviewers, no deployment record and no environment-scoped credentials apply.
+name: release
+on:
+  push:
+    branches: [main]
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: gcloud run deploy web --image "$IMAGE" --region us-central1
