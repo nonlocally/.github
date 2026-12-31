@@ -12,6 +12,15 @@
 
 The word "Action" in this policy means a node in neo4j-shared, not a GitHub Action.
 
+### Contributor quick start
+
+1. Classify the reproduction by its type and collect every test required for that type (Section 1).
+2. Look up the required tests in neo4j-shared and bind existing Actions to the asset (Section 3). Write a new Action only if the lookup finds nothing suitable.
+3. Run the bound Actions on Propagator and submit the bindings and results through `Englund-Garage/kg-submissions` (Section 2).
+4. Claim the reproduction as verified only after the acceptance check finds a current passing result for every required test.
+
+This policy applies when a change creates or modifies a reproduction, a renderer or model that produces a reproduction, verification code, or a claim that a reproduction is verified. Ordinary unit tests that are not submitted as verification Actions are outside its scope.
+
 ## 1. Tests by reproduction type (RVA-1)
 
 Every paper figure, table, equation, text passage, page layout, CAD model and physical twin MUST be linked to the full set of reusable tests for its type. The required set is linked once to the asset-type node in neo4j-shared; individual assets inherit it and may add tests. Removing a required test from the type requires a reviewed kg-submissions change.
@@ -51,7 +60,7 @@ Each verification node MUST be an `:Action` node in neo4j-shared with `kind = "v
 
 | Property | Requirement |
 |---|---|
-| `uuid` | Content-addressed identifier defined in RVA-3 |
+| `uuid` | Content-addressed identifier defined in Section 2, Program header and identity |
 | `asset_types` | List of asset types the test supports, such as `figure`, `panel`, `inset`, `table`, `equation`, `text`, `page` or `cad` |
 | `content` | The executable program itself, including its contract header |
 | `content_sha256` | SHA-256 of the exact stored `content` bytes |
@@ -110,7 +119,9 @@ Each run emits a `:VerificationResult`:
 (:VerificationResult)-[:HAS_EVIDENCE]->(:Evidence)
 ```
 
-The result records the Action UUID, asset UUID, `program_sha256`, contract version, effective binding and its SHA-256, the SHA-256 of the original and reproduced inputs, the **Propagator job ID**, `status` (`pass`, `fail`, `error` or `not_applicable`), measured value and threshold, and evidence with SHA-256 hashes (signed diffs, diff crops, comparison tables or VLM review). Keep previous results; a new run adds a new result. Changing the source, the reproduction, the Action or the binding makes earlier results stale, and the affected tests MUST be rerun before the asset is claimed as passing.
+The result records the Action UUID, asset UUID, `program_sha256`, contract version, effective binding and its SHA-256, the SHA-256 of the original and reproduced inputs, the **Propagator job ID**, `status` (`pass`, `fail`, `error` or `not_applicable`), measured value and threshold, and evidence with SHA-256 hashes (signed diffs, diff crops, comparison tables or VLM review). For every required test and every panel or inset, the runner emits an `error` result if execution fails, inputs are invalid or the job times out; it emits `pass` only when the declared comparison succeeds. The acceptance Action builds the required list from the asset-type bindings and the asset's own bindings, including recursive insets. It accepts the asset only if, for every item, the latest result matching the current inputs, Action and binding is `pass`, or `not_applicable` under the rule in Section 1. If the runner cannot record a result, the missing result fails acceptance.
+
+Keep previous results; a new run adds a new result. Changing the source, the reproduction, the Action or the binding makes earlier results stale, and the affected tests MUST be rerun before the asset is claimed as passing.
 
 ## 3. Reuse before creating (RVA-3)
 
@@ -150,6 +161,15 @@ RETURN a.uuid AS uuid,
 ORDER BY reuse_links DESC, bindings DESC, runs DESC, uuid
 ```
 
+Before submitting a new Action, also check its computed identity with a second read query:
+
+```cypher
+MATCH (a:MathObject {uuid: $uuid})
+RETURN a.uuid, a.kind, a.contract, a.program_sha256, a.content_sha256
+```
+
+Set the `uuid` parameter to the UUID printed by `--id`. A matching node is reused as-is; a node with the same UUID but different content is an integrity error and blocks submission. The same check compares legacy nodes by their full-content `content_sha256` when those nodes lack `program_sha256`.
+
 If no exact contract matches, repeat the lookup for compatible contracts covering the same asset type before writing new code. Also search legacy `:VerificationTest` nodes for the same asset type. A legacy node may be reused only if its executable code, contract and hash can be verified; otherwise submit a migrated `:Action` linked to it with `DERIVED_FROM`.
 
 ### Content addressing
@@ -162,9 +182,15 @@ Identical programs MUST resolve to the same node. Count usage from the graph rat
 
 Show these counts, with the most-reused compatible Actions first, in every lookup tool.
 
+### Why reuse is the shorter path
+
+- **Reuse needs only bindings.** A contributor reusing an Action submits only `APPLIES_TO` and `REUSES` relationships. Creating a new Action additionally requires its executable program, positive and negative control tests, declared interfaces and a justification in the PR.
+- **Prefer improving the shared library.** When several assets need the same new capability, a contributor may propose one generalized version of the shared Action. The generalized version receives the existing tests as regression controls, and consumers migrate through reviewed binding changes.
+- **Visible contribution.** Pull requests and lookup results name the original Action and its usage counts. Reviewers recognize both the author of a widely reused Action and the contributor who generalized it, rather than rewarding copies.
+
 ### Duplicate audit
 
-The kg-submissions audit flags new verification Actions that duplicate or nearly duplicate an existing Action in the same submission or in neo4j-shared. An exact duplicate MUST reuse the existing node. A near duplicate is held and returned with the existing UUID and a request to add a parameter instead of forking. A different Action is allowed only with a recorded justification and, where applicable, lineage. See the kg-submissions duplicate-audit proposal (issue #83, visible to members with access) for the audit implementation; until it lands, reviewers MUST perform this comparison manually.
+The kg-submissions audit flags new verification Actions that duplicate or nearly duplicate an existing Action in the same submission or in neo4j-shared. An exact duplicate MUST reuse the existing node. A near duplicate is held and returned with the existing UUID and a request to add a parameter instead of forking. A different Action is allowed only with a recorded justification and, where applicable, lineage. See the kg-submissions duplicate-audit proposal (issue #83, visible to members with access) for the audit implementation; until it lands, reviewers MUST perform this comparison manually. The author records in the PR the asset types and contracts searched, the candidate UUIDs, and the reason for each new Action. The reviewer repeats the lookup, compares program hashes and normalized programs, checks for instance-specific constants, and blocks the PR if a reusable Action was missed or the record is absent.
 
 ### Instance-specific values
 
@@ -177,7 +203,7 @@ Resolve each parameter in this order, later entries overriding earlier ones: Act
 - `(consumer)-[:REUSES]->(:Action)`: a paper, document, twin or composite Action uses an existing verification Action.
 - `(new:Action)-[:DERIVED_FROM]->(previous:Action)`: a new version or justified derivative originated from an earlier Action.
 
-Deprecate an old Action by submitting a deprecation through kg-submissions and pointing consumers to its replacement. Do not delete Actions that have results.
+To deprecate an Action, submit through kg-submissions an update setting `deprecated = true` and `replaced_by` to the replacement UUID. Use the incoming `REUSES`, outgoing `APPLIES_TO` and results links to find every consumer, and open issues in the affected repositories. New bindings MUST use the replacement. Existing consumers migrate when next changed; results from a deprecated Action are not valid for a new claim of verification. Do not delete Actions that have results.
 
 ## 4. Enforcement and rollout
 
@@ -199,6 +225,8 @@ jobs:
       verification-enforce: "true"
 ```
 
+Every repository that contains reproduction-verification code SHOULD enable `verification-enforce` as soon as the warnings on its next verification change are resolved. A repository whose required tests or acceptance checks fail remains blocked by review regardless of this CI setting.
+
 Advisory CI does not relax acceptance: a reproduction still cannot be claimed as verified unless RVA-1 through RVA-3 hold. Those reviewer and acceptance checks apply now.
 
 Repositories keep their own PR templates when they define one; add the same checklist item to those templates. GitHub's default org templates and workflows are not automatically applied to every repository, so each repository remains responsible for calling `org-checks.yml`.
@@ -207,7 +235,7 @@ Existing reproductions: apply this policy when a reproduction is next changed an
 
 ### Schema transition
 
-As of 2026-12-31, the kg-submissions schema snapshot does not include `:Action`, `:VerificationResult`, `APPLIES_TO` or `REUSES`. Declare them in the submission manifest and wait for the normal owner review, or wait until the schema is extended (the kg-submissions duplicate-audit proposal (issue #83, visible to members with access)). Use existing `MathObject` UUID keys for these nodes to preserve compatibility with the current graph. Do not substitute a direct graph write, and do not create per-paper labels.
+As of 2026-12-31, the kg-submissions schema snapshot does not include `:Action`, `:VerificationResult`, `APPLIES_TO` or `REUSES`. Declare them in the submission manifest and wait for the normal owner review, or wait until the schema is extended (the kg-submissions duplicate-audit proposal (issue #83, visible to members with access)). Use the existing `MathObject` merge key for compatibility: in `submissions/<date>-<submitter>-<slug>/manifest.json`, list undeclared labels and relationships in `new_labels` and `new_rel_types`; in `nodes.jsonl`, use key `{"label": "MathObject", "property": "uuid", "value": "<content-addressed UUID>"}` and add the `Action` label. The value is still the UUIDv5 computed in Section 2, not a separate legacy identifier. Do not substitute a direct graph write, and do not create per-paper labels.
 
 Reviewers block a pull request that omits required tests, claims a pass from pixel similarity alone, writes to a graph directly, or introduces duplicate verification code without a justification.
 
