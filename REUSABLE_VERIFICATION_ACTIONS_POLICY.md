@@ -312,7 +312,7 @@ Run this query in read mode without changing it into a write query. If the query
 
 - [ ] **Query recorded.** Record the current PR head commit, the six lookup values and the returned candidate UUIDs in the PR. If neo4j-shared is unavailable, block approval and retry; an error is not an empty result.
 - [ ] **Other candidates checked.** Compare the proposed Action with the other new Actions in the same PR and with relevant open kg-submissions pull requests for the same asset type.
-- [ ] **Header and body valid.** Run `scripts/check_verification_actions.py --check FILE`. Confirm that all six header fields match the proposed graph properties and that the full-content hash matches.
+- [ ] **Header and body valid.** Run `scripts/check_verification_actions.py --check FILE`. Confirm that all six header fields match the proposed graph properties, with the header `sha256` stored as `program_sha256`. Run `sha256sum FILE` and confirm that its output equals the proposed `content_sha256` graph property.
 - [ ] **No exact duplicate.** If `exact_match` is true, or another candidate has the same body, require reuse of that UUID. Comparing `content_sha256` also finds legacy copies.
 - [ ] **No near duplicate.** For each compatible candidate, compare the programs after ignoring comments, formatting and local variable names. If the token-shingle Jaccard similarity is at least 0.80, or if the programs implement the same test with different thresholds, regions or asset identifiers, request a parameterized reuse instead.
 - [ ] **No instance-specific values in code.** Check that asset-specific thresholds, regions of interest and asset identifiers are on `APPLIES_TO` or the run binding.
