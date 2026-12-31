@@ -73,12 +73,14 @@ MUTUAL_RE = re.compile(r"(?m)^[ \t]*mutual[ \t]*$")
 END_RE = re.compile(rf"(?m)^[ \t]*end(?:[ \t]+({_DECL_NAME}))?[ \t]*$")
 SORRY_RE = re.compile(r"\b(sorry|admit|sorryAx)\b|\bapply\?")
 # Flag `stop` unless it is a name: a projection (`Cmd.stop`), a field/binder
-# followed by `:` / `:=`, or a constructor/pattern after `|` whose next token
-# ends the name (`=>`, `|`, `(`, `{`, or end of line). `first | stop trivial`
-# is a tactic alternative, not a constructor.
+# followed by `:` / `:=`, or a constructor/pattern after `|`. A `| stop` is a
+# tactic when `first` appears earlier on its line, or when the nearest line
+# above that is not a `|` line or blank ends with `first`.
 STOP_NAME_RE = re.compile(r"(?<![.\w'])stop\b(?!\s*:)")
 _BAR_BEFORE_STOP = re.compile(r"\|[ \t]*$")
-_STOP_NAME_TAIL = re.compile(r"[ \t]*(?:=>|\||\(|\{|\n|$)")
+_STOP_NAME_TAIL = re.compile(r"[ \t]*(?:=>|\||\(|\{|$)")
+_FIRST_ON_LINE = re.compile(r"\bfirst\b")
+_ENDS_WITH_FIRST = re.compile(r"\bfirst\s*$")
 NATIVE_RE = re.compile(r"\bnative_decide\b|\bofReduceBool\b|\bnative\b")
 PRINT_AXIOMS_REWRITE_RE = re.compile(
     r"\b(?:macro_rules|elab_rules)\b[\s\S]{0,400}printAxioms|printAxioms[\s\S]{0,400}\b(?:macro_rules|elab_rules)\b"
@@ -430,24 +432,22 @@ def check_r1(root: Path, sources: list[tuple[Path, str, str]]) -> list[str]:
 
 
 def has_stop_tactic(code: str) -> bool:
-    for match in STOP_NAME_RE.finditer(code):
-        before = code[: match.start()]
-        after = code[match.end() :]
-        if _BAR_BEFORE_STOP.search(before) and _STOP_NAME_TAIL.match(after):
-            # `| stop` at end of line is a constructor only when the next
-            # line is not a more-indented tactic body (`first | stop` ⏎ `trivial`).
-            if after.startswith("\n") or after == "":
-                line_start = before.rfind("\n") + 1
-                line = before[line_start:]
-                indent = len(line) - len(line.lstrip(" \t"))
-                rest = after.lstrip("\n")
-                if rest:
-                    next_indent = len(rest) - len(rest.lstrip(" \t"))
-                    nxt = rest.lstrip(" \t")
-                    if next_indent > indent and not nxt.startswith("|"):
-                        return True
-            continue
-        return True
+    last_non_bar = ""
+    for line in code.splitlines():
+        above_is_first = bool(_ENDS_WITH_FIRST.search(last_non_bar))
+        for match in STOP_NAME_RE.finditer(line):
+            before = line[: match.start()]
+            after = line[match.end() :]
+            if _BAR_BEFORE_STOP.search(before):
+                if _FIRST_ON_LINE.search(before) or above_is_first:
+                    return True
+                if _STOP_NAME_TAIL.match(after):
+                    continue
+                return True
+            return True
+        stripped = line.strip()
+        if stripped and not stripped.startswith("|"):
+            last_non_bar = stripped
     return False
 
 

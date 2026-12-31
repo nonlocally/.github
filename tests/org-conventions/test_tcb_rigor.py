@@ -887,6 +887,71 @@ def test_r2_first_later_stop_alternative_fails(lean_repo: Path):
     )
 
 
+def test_r2_first_stop_body_at_same_indent_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t (p : Prop) : p := by\n"
+        "  first | stop\n"
+        "  trivial\n"
+        "#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r2_first_stop_alternatives_at_one_indent_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t (p : Prop) : p := by\n"
+        "  first\n"
+        "  | simp\n"
+        "  | stop\n"
+        "  trivial\n"
+        "#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r2_first_stop_parenthesized_tactic_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t (p : Prop) : p := by\n"
+        "  first | stop (trivial) | simp\n"
+        "#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r2_constructor_doc_comment_between_arms_passes(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "inductive Cmd\n"
+        + "  | stop\n"
+        + "  /-- resume the beam -/\n"
+        + "  | go\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r2_constructor_args_on_next_line_passes(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "inductive Cmd2\n"
+        + "  | stop\n"
+        + "      (reason : Nat)\n"
+        + "  | go\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_r2_stop_projection_and_pattern_pass(lean_repo: Path):
     path = lean_repo / "DemoTcb" / "Basic.lean"
     path.write_text(
