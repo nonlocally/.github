@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Fail-closed TCB rigor rubric for Lean / Trusted Computing Base repositories.
+"""Fail-closed TCB rigor rubric for repositories that claim the TCB standard.
 
-Grades seven points mirrored from Englund-Garage/axiomatic-world-model and
+Grades seven points modeled on Englund-Garage/axiomatic-world-model and
 Englund-Garage/LeanEDA:
 
   R1  Pinned Layer 1 TCB import (axiomatic-world-model / LeanEDA)
-  R2  Gate E2: no sorry, no ad-hoc formula defs, explicit ValidityRegime
+  R2  Gate E2: no sorry/admit/sorryAx/stop/apply?, no ad-hoc formula defs,
+      explicit ValidityRegime
   R3  SHA-256 oracle certificate binding; no axioms
-  R4  #print axioms on every top-level theorem; no native_decide
+  R4  #print axioms on every top-level theorem; no native_decide /
+      decide native / ofReduceBool
   R5  Independent leanchecker replay wired in CI or scripts
   R6  Planted negative control wired in CI or scripts
   R7  TCB.md proof-carrying summary + review-only provenance staging
 
-Non-Lean trees skip (exit 0). In-scope trees fail closed (exit 1) on any
-finding. `--help` / `-h` exit before any filesystem walk of a consumer tree
-beyond argparse.
+Auto mode grades a checkout only when it claims the TCB standard: a `TCB.md`,
+a Layer 1 self package, or a Layer 1 dependency in the lakefile or manifest.
+A #9 obligation tree with `.lean` files and no such claim skips (exit 0).
+In-scope trees fail closed (exit 1) on any finding. `--help` / `-h` exit
+before any filesystem walk of a consumer tree beyond argparse.
 """
 from __future__ import annotations
 
@@ -56,17 +60,16 @@ SHA256_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
 REV_RE = re.compile(r"\b[0-9a-fA-F]{40}\b")
 _ATTR = r"(?:@\[[^\]]*\][ \t\n]*)*"
 _MODS = r"(?:(?:private|protected|noncomputable|scoped|local|unsafe)[ \t]+)*"
-THEOREM_RE = re.compile(
-    rf"(?m)^[ \t]*{_ATTR}{_MODS}(?:theorem|lemma)[ \t]+([A-Za-z_][A-Za-z0-9_'.]*)"
-)
+_DECL_NAME = r"[^\s:({[]+"
+THEOREM_RE = re.compile(rf"(?<![\w'])(?:theorem|lemma)\b[ \t]+({_DECL_NAME})")
 PRINT_AXIOMS_RE = re.compile(r"(?m)^[ \t]*#print[ \t]+axioms[ \t]+(\S+)")
 AXIOM_RE = re.compile(rf"(?<![A-Za-z0-9_'.]){_ATTR}{_MODS}axiom\b")
-NAMESPACE_RE = re.compile(r"(?m)^[ \t]*namespace[ \t]+([A-Za-z_][A-Za-z0-9_'.]*)")
-END_RE = re.compile(r"(?m)^[ \t]*end(?:[ \t]+([A-Za-z_][A-Za-z0-9_'.]*))?[ \t]*$")
-SORRY_RE = re.compile(r"\b(sorry|admit|sorryAx)\b")
-NATIVE_RE = re.compile(
-    r"\bnative_decide\b|\bdecide\s*\+\s*native\b|\bLean\.ofReduceBool\b|\bofReduceBool\b"
-)
+NAMESPACE_RE = re.compile(rf"(?m)^[ \t]*namespace[ \t]+({_DECL_NAME})")
+SECTION_RE = re.compile(rf"(?m)^[ \t]*section(?:[ \t]+({_DECL_NAME}))?[ \t]*$")
+MUTUAL_RE = re.compile(r"(?m)^[ \t]*mutual[ \t]*$")
+END_RE = re.compile(rf"(?m)^[ \t]*end(?:[ \t]+({_DECL_NAME}))?[ \t]*$")
+SORRY_RE = re.compile(r"\b(sorry|admit|sorryAx|stop)\b|\bapply\?")
+NATIVE_RE = re.compile(r"\bnative_decide\b|\bofReduceBool\b|\bnative\b")
 PRINT_AXIOMS_REWRITE_RE = re.compile(
     r"\b(?:macro_rules|elab_rules)\b[\s\S]{0,400}printAxioms|printAxioms[\s\S]{0,400}\b(?:macro_rules|elab_rules)\b"
 )
@@ -138,6 +141,31 @@ def mask_non_code(text: str) -> str:
                 blank(i, j + 1)
                 i = j + 1
                 continue
+        # Raw strings must be masked before the ordinary `"` branch: in
+        # `r#"a"b"#` the inner quote would otherwise open a string and hide
+        # the declarations that follow.
+        if c == "r" and (i == 0 or not (chars[i - 1].isalnum() or chars[i - 1] in "_'")):
+            j = i + 1
+            hashes = 0
+            while j < n and chars[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and chars[j] == '"':
+                j += 1
+                while j < n:
+                    if chars[j] == '"':
+                        k = j + 1
+                        seen = 0
+                        while k < n and seen < hashes and chars[k] == "#":
+                            seen += 1
+                            k += 1
+                        if seen == hashes:
+                            j = k
+                            break
+                    j += 1
+                blank(i, j)
+                i = j
+                continue
         if c == '"':
             j = i + 1
             while j < n:
@@ -201,6 +229,34 @@ def is_lean_or_tcb(root: Path) -> bool:
     if any(root.glob("*/lean-toolchain")) or any(root.glob("*/lakefile.toml")):
         return True
     return bool(iter_files(root, (".lean",)))
+
+
+def claims_tcb_standard(root: Path) -> bool:
+    """True when auto mode should grade this checkout.
+
+    A `TCB.md`, a Layer 1 self package, or a Layer 1 dependency is a claim.
+    `.lean` files alone are not: org repos carry proof obligations under #9.
+    """
+    if find_tcb_md(root) is not None:
+        return True
+    if is_layer1_self(root):
+        return True
+    layer1_names = {"QITFoundation", "ChipDesignLean", "LeanEDA", "AxQM"}
+    for pkg in _packages_from_manifest(root):
+        blob = " ".join(str(pkg.get(key) or "") for key in ("url", "git", "name"))
+        if any(marker in blob for marker in LAYER1_URL_MARKERS):
+            return True
+        if str(pkg.get("name") or "") in layer1_names:
+            return True
+    text = _lakefile_texts(root)
+    if any(marker in text for marker in LAYER1_URL_MARKERS):
+        return True
+    if re.search(
+        r'(?m)^\s*name\s*=\s*"(?:QITFoundation|ChipDesignLean|LeanEDA)"',
+        text,
+    ):
+        return True
+    return bool(re.search(r"\brequire\s+(?:QITFoundation|ChipDesignLean|LeanEDA)\b", text))
 
 
 def lakefile_name(root: Path) -> str | None:
@@ -293,10 +349,13 @@ def corpus_text(root: Path, folders: tuple[str, ...], suffixes: tuple[str, ...])
             continue
         for path in iter_files(base, suffixes):
             chunks.append(read_text(path))
-    # Also scan top-level scripts named for the controls.
+    # Also scan scripts/ and .github/, plus root scripts such as the
+    # `check.sh` that the org Lean-obligation policy prescribes.
     for path in iter_files(root, suffixes):
         rel = str(path.relative_to(root))
         if rel.startswith("scripts/") or rel.startswith(".github/"):
+            chunks.append(read_text(path))
+        elif "/" not in rel and path.suffix in {".sh", ".py"}:
             chunks.append(read_text(path))
     return "\n".join(chunks)
 
@@ -352,7 +411,7 @@ def check_r2(sources: list[tuple[Path, str, str]]) -> list[str]:
         if re.search(r"\b\w*ValidityRegime\b", code):
             saw_regime = True
         if SORRY_RE.search(code):
-            findings.append(f"R2: sorry/admit/sorryAx in {path.name}")
+            findings.append(f"R2: sorry/admit/sorryAx/stop/apply? in {path.name}")
         for match in FORMULA_DEF_RE.finditer(code):
             body = match.group(2)
             if re.search(r"[+\-*/]", body):
@@ -401,27 +460,46 @@ def check_r3(root: Path, sources: list[tuple[Path, str, str]]) -> list[str]:
 
 
 def _qualified_theorems(code: str) -> list[str]:
-    """Top-level theorem names, qualified by any enclosing `namespace`."""
+    """Top-level theorem names, qualified by any enclosing `namespace`.
+
+    `section` and `mutual` are pushed too, so their `end` does not pop the
+    surrounding namespace.
+    """
     events: list[tuple[int, str, str]] = []
     for match in NAMESPACE_RE.finditer(code):
         events.append((match.start(), "ns", match.group(1)))
+    for match in SECTION_RE.finditer(code):
+        events.append((match.start(), "section", match.group(1) or ""))
+    for match in MUTUAL_RE.finditer(code):
+        events.append((match.start(), "mutual", ""))
     for match in END_RE.finditer(code):
         events.append((match.start(), "end", match.group(1) or ""))
     for match in THEOREM_RE.finditer(code):
         events.append((match.start(), "thm", match.group(1)))
     events.sort()
-    stack: list[str] = []
+    stack: list[tuple[str, str]] = []
     names: list[str] = []
     for _pos, kind, value in events:
-        if kind == "ns":
-            stack.append(value)
+        if kind in {"ns", "section", "mutual"}:
+            stack.append((kind, value))
         elif kind == "end":
-            if stack and (not value or stack[-1] == value or stack[-1].endswith("." + value)):
+            if not stack:
+                continue
+            if not value:
                 stack.pop()
-            elif stack:
+                continue
+            matched = False
+            for idx in range(len(stack) - 1, -1, -1):
+                frame = stack[idx][1]
+                if frame == value or frame.endswith("." + value):
+                    del stack[idx:]
+                    matched = True
+                    break
+            if not matched:
                 stack.pop()
         else:
-            names.append(".".join([*stack, value]) if stack else value)
+            prefixes = [name for frame_kind, name in stack if frame_kind == "ns" and name]
+            names.append(".".join([*prefixes, value]) if prefixes else value)
     return names
 
 
@@ -438,9 +516,9 @@ def check_r4(sources: list[tuple[Path, str, str]]) -> list[str]:
     printed: set[str] = set()
     for path, _raw, code in sources:
         if NATIVE_RE.search(code):
-            findings.append(f"R4: native_decide/decide +native/ofReduceBool in {path.name}")
+            findings.append(f"R4: native_decide/decide native/ofReduceBool in {path.name}")
         if SORRY_RE.search(code):
-            findings.append(f"R4: sorry/admit/sorryAx in {path.name}")
+            findings.append(f"R4: sorry/admit/sorryAx/stop/apply? in {path.name}")
         if PRINT_AXIOMS_REWRITE_RE.search(code):
             findings.append(f"R4: macro_rules/elab_rules rewrite #print axioms in {path.name}")
         for name in _qualified_theorems(code):
@@ -455,13 +533,35 @@ def check_r4(sources: list[tuple[Path, str, str]]) -> list[str]:
     return findings
 
 
+def _strip_trailing_comment(line: str) -> str:
+    in_single = False
+    in_double = False
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "\\" and (in_single or in_double) and i + 1 < len(line):
+            i += 2
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif not in_single and not in_double:
+            if ch == "#":
+                return line[:i]
+            if ch == "-" and i + 1 < len(line) and line[i + 1] == "-":
+                return line[:i]
+        i += 1
+    return line
+
+
 def _without_comments(text: str) -> str:
     kept: list[str] = []
     for line in text.splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith("#") or stripped.startswith("--"):
+        stripped = _strip_trailing_comment(line).strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("--"):
             continue
-        kept.append(line)
+        kept.append(stripped)
     return "\n".join(kept)
 
 
@@ -519,9 +619,9 @@ def evaluate(root: Path) -> tuple[str, list[str]]:
     mode = toggle_value()
     if mode in FALSE_VALUES:
         return "skip", ["tcb-rigor skip: ORG_GATE_TCB_RIGOR is false"]
-    in_scope = mode in TRUE_VALUES or is_lean_or_tcb(root)
+    in_scope = mode in TRUE_VALUES or claims_tcb_standard(root)
     if not in_scope:
-        return "skip", ["tcb-rigor skip: not a Lean/TCB repository"]
+        return "skip", ["tcb-rigor skip: checkout does not claim the TCB standard"]
     sources = lean_sources(root)
     findings: list[str] = []
     findings.extend(check_r1(root, sources))

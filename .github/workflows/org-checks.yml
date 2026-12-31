@@ -29,7 +29,7 @@ on:
         default: "false"
         type: string
       tcb-rigor:
-        description: "auto (default) grades Lean/TCB repos fail-closed and skips others; true forces grading; false skips"
+        description: "auto (default) grades repos that claim the TCB standard fail-closed and skips others; true forces grading; false skips"
         required: false
         default: "auto"
         type: string

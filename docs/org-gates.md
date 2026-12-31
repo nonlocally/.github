@@ -7,8 +7,9 @@ PR's base and head — never a full-repo sweep, so pre-existing debt in a repo o
 when a PR actually touches it (see `tests/org-conventions/_orggate.py`).
 
 Two further suites are repo-wide rather than PR-scoped: `contract-health` and
-`tcb-rigor`. `tcb-rigor` auto-detects Lean/TCB checkouts, skips every other
-repository, and fail-closes on a seven-point Trusted Computing Base rubric.
+`tcb-rigor`. `tcb-rigor` auto-detects checkouts that claim the TCB standard,
+skips every other repository, and fail-closes on a seven-point Trusted
+Computing Base rubric.
 
 This page documents what each gate checks, how it fails, and its escape hatch. The escape
 hatches are `.confidential-allow` and `# gate: allow-placeholder` — nothing else in this
@@ -167,22 +168,24 @@ the kernel replay. Upstream `main` is not required to pass this gate today.
    40-character git revision (Layer 1 packages themselves are exempt). A
    physics module that imports Mathlib and no Layer 1 TCB module is a
    Mathlib-only physics island and fails.
-2. **Gate E2 compliance** — no `sorry`/`admit`/`sorryAx`; no un-derived ad-hoc
-   formula `def`s returning `Real`/`ℝ`/`Float`; an explicit identifier ending
-   in `ValidityRegime` is declared.
+2. **Gate E2 compliance** — no `sorry`/`admit`/`sorryAx`, and no `stop` or
+   `apply?` tactics that introduce `sorryAx`; no un-derived ad-hoc formula
+   `def`s returning `Real`/`ℝ`/`Float`; an explicit identifier ending in
+   `ValidityRegime` is declared.
 3. **SHA-256 oracle certificate binding** — no `axiom` declarations,
    including attributed `@[…] axiom`; a hardcoded decimal inequality must be
    linked to a 64-hex SHA-256 oracle certificate recorded in `TCB.md`, Lean
    sources, or provenance.
 4. **`#print axioms` on every top-level theorem** — each `theorem`/`lemma`,
-   including attributed and namespaced ones, has a matching `#print axioms`
-   line; zero `sorry`/`sorryAx`; zero `native_decide` / `decide +native` /
-   `ofReduceBool`. This is a textual presence check. The allowed kernel set
+   including attributed, namespaced, `nonrec`, `public`, and Unicode-named
+   ones, has a matching `#print axioms` line; zero `sorry`/`sorryAx`/`stop`/
+   `apply?`; zero `native_decide`, `decide +native`, `decide (native := true)`,
+   or `ofReduceBool`. This is a textual presence check. The allowed kernel set
    `[propext, Classical.choice, Quot.sound]` is enforced by the consumer's
    own axiom audit, not by parsing command output here.
 5. **Independent `leanchecker` replay** — a workflow or script command
-   invokes `leanchecker`. A comment that only mentions the tool does not
-   count.
+   invokes `leanchecker`, including a root `check.sh`. A comment that only
+   mentions the tool does not count.
 6. **Planted negative control** — CI, scripts, or tests wire a planted
    negative control (`ci_negative_controls`, `negative_control`, or
    `planted_negative`) in executable files, not only in prose.
@@ -191,9 +194,13 @@ the kernel replay. Upstream `main` is not required to pass this gate today.
    (`provenance.json`, `provenance/`, or `staged-writes/`) and marked
    review-only.
 
-**Scope**: repo-wide, not PR-scoped. Auto-detect looks for `lean-toolchain`,
-`lakefile.toml` / `lakefile.lean`, `TCB.md`, or any `.lean` source outside
-`.lake/`. A checkout with none of those **skips** and stays green.
+**Scope**: repo-wide, not PR-scoped. Auto-detect grades a checkout only when
+it claims the TCB standard: a `TCB.md` (including `Textbooks/TCB.md`), a
+Layer 1 self package (`QITFoundation` / `ChipDesignLean`), or a Layer 1
+dependency in `lakefile.toml` / `lakefile.lean` / `lake-manifest.json`.
+A checkout that only carries Lean proof obligations (`Spec.lean`,
+`Certificate.lean`, `lean-toolchain`) **skips** and stays green. Set
+`tcb-rigor: "true"` to force grading.
 
 **Fails when**: the checkout is in scope and any of the seven points is
 missing. The checker is fail-closed: absent evidence is a finding, not a pass.
@@ -201,8 +208,8 @@ missing. The checker is fail-closed: absent evidence is a finding, not a pass.
 **`tcb-rigor` toggle** (same consumer → `org-checks.yml` → action → env path
 as `placeholder-enforce`):
 
-- `"auto"` (default) — detect Lean/TCB trees, skip others, fail closed in scope
-- `"true"` — force grading even without Lean markers
+- `"auto"` (default) — grade checkouts that claim the TCB standard, skip others, fail closed in scope
+- `"true"` — force grading even without a TCB claim
 - `"false"` — skip, for a Lean library that is not a TCB consumer
 
 ```yaml

@@ -1,7 +1,8 @@
 """Unit tests for the fail-closed TCB rigor rubric (`scripts/tcb_rigor.py`).
 
-The org gate auto-detects Lean/TCB checkouts and grades seven points. Non-Lean
-trees skip. Each negative case plants one violation and requires a non-zero exit.
+The org gate auto-detects checkouts that claim the TCB standard and grades
+seven points. Trees without that claim skip. Each negative case plants one
+violation and requires a non-zero exit.
 
 Run locally: pytest tests/org-conventions/test_tcb_rigor.py -v --timeout=30
 """
@@ -462,13 +463,49 @@ def test_r7_provenance_without_review_only_marker_fails(lean_repo: Path):
     assert "R7" in proc.stdout + proc.stderr
 
 
-def test_lean_source_alone_puts_repo_in_scope(tmp_path: Path):
+def test_lean_source_alone_skips_under_auto(tmp_path: Path):
+    """#9 obligation repos carry .lean files without claiming the TCB standard."""
     repo = tmp_path / "lean-only"
     repo.mkdir()
     (repo / "Scratch.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
     proc = _run(repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "skip" in (proc.stdout + proc.stderr).lower()
+
+
+def test_obligation_repo_without_tcb_claim_skips(tmp_path: Path):
+    repo = tmp_path / "obligation"
+    repo.mkdir()
+    _write(repo, "lean-toolchain", "leanprover/lean4:v4.36.0\n")
+    _write(repo, "lakefile.toml", 'name = "Obligations"\n')
+    _write(repo, "Spec.lean", "theorem spec_ok : True := trivial\n#print axioms spec_ok\n")
+    _write(
+        repo,
+        "Certificate.lean",
+        "theorem cert_ok : True := trivial\n#print axioms cert_ok\n",
+    )
+    _write(repo, "check.sh", "#!/bin/sh\nlake build\nlake env leanchecker Spec\n")
+    _write(repo, "negative_control.sh", "#!/bin/sh\necho planted sorry\n")
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "skip" in (proc.stdout + proc.stderr).lower()
+
+
+def test_tcb_md_puts_repo_in_scope(tmp_path: Path):
+    repo = tmp_path / "claimed"
+    repo.mkdir()
+    _write(repo, "TCB.md", "# TCB\n\nProved: nothing yet.\nAssumed: kernel axioms.\n")
+    _write(repo, "Scratch.lean", "theorem t : True := trivial\n")
+    proc = _run(repo)
     assert proc.returncode != 0, proc.stdout + proc.stderr
     assert "skip" not in (proc.stdout + proc.stderr).lower()
+
+
+def test_layer1_dependency_puts_repo_in_scope(lean_repo: Path):
+    (lean_repo / "TCB.md").unlink()
+    proc = _run(lean_repo)
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "R7" in proc.stdout + proc.stderr
 
 
 def test_r5_comment_only_leanchecker_mention_fails(lean_repo: Path):
@@ -521,6 +558,244 @@ def _run_gate_like_the_action(root: Path) -> subprocess.CompletedProcess:
 def test_gate_file_passes_a_compliant_fixture(lean_repo: Path):
     proc = _run_gate_like_the_action(lean_repo)
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r3_raw_hash_string_does_not_hide_axiom(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        'def rs : String := r#"a"b"#\naxiom cheatR : False\ndef s : String := "x"\n',
+        "R3",
+    )
+
+
+def test_r2_raw_hash_string_does_not_hide_sorry(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        'def rs : String := r#"a"b"#\ntheorem s : False := sorry\ndef t : String := "x"\n',
+        "R2",
+    )
+
+
+def test_r3_raw_string_does_not_hide_axiom(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        'def rs : String := r"ab"\naxiom cheatRaw : False\ndef s : String := "x"\n',
+        "R3",
+    )
+
+
+def test_r2_stop_tactic_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem usesStop : False := by stop\n#print axioms usesStop\n",
+        "R2",
+    )
+
+
+def test_r2_apply_question_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t (p : Prop) : p := by apply?\n#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r4_decide_native_config_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem usesNativeCfg : 2 + 2 = 4 := by decide (native := true)\n"
+        "#print axioms usesNativeCfg\n",
+        "R4",
+    )
+
+
+def test_r4_decide_native_struct_config_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem usesNativeCfg2 : 2 + 2 = 4 := by decide (config := { native := true })\n"
+        "#print axioms usesNativeCfg2\n",
+        "R4",
+    )
+
+
+def test_r4_nonrec_theorem_without_print_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "nonrec theorem nonrecThm : True := trivial\n",
+        "R4",
+    )
+
+
+def test_r4_public_theorem_without_print_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "public theorem pubThm : True := trivial\n",
+        "R4",
+    )
+
+
+def test_r4_unicode_theorem_without_print_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem ε_pos : True := trivial\ntheorem ℏ_pos : True := trivial\n",
+        "R4",
+    )
+
+
+def test_r3_escaped_char_quote_does_not_hide_axiom(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "def q : Char := '\\\"'\naxiom cheatE : False\n",
+        "R3",
+    )
+
+
+def test_r4_of_reduce_bool_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : True := Lean.ofReduceBool True true\n#print axioms t\n",
+        "R4",
+    )
+
+
+def test_r4_print_axioms_rewrite_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "macro_rules | `(command| #print axioms $x) => `(command| #eval printAxioms $x)\n",
+        "R4",
+    )
+
+
+def test_r2_line_comment_does_not_hide_or_invent_sorry(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8") + "-- theorem hidden : False := sorry\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r4_section_inside_namespace_keeps_qualification(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "namespace Foo\n"
+        + "section\n"
+        + "theorem bar : True := trivial\n"
+        + "end\n"
+        + "theorem baz : True := trivial\n"
+        + "end Foo\n"
+        + "#print axioms Foo.bar\n"
+        + "#print axioms Foo.baz\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r4_mutual_inside_namespace_keeps_qualification(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "namespace Foo\n"
+        + "mutual\n"
+        + "theorem bar : True := trivial\n"
+        + "end\n"
+        + "theorem baz : True := trivial\n"
+        + "end Foo\n"
+        + "#print axioms Foo.bar\n"
+        + "#print axioms Foo.baz\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r5_root_check_sh_counts(lean_repo: Path):
+    _write(
+        lean_repo,
+        ".github/workflows/tcb.yml",
+        "name: tcb\n"
+        "on: [pull_request]\n"
+        "jobs:\n"
+        "  check:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: python3 scripts/ci_negative_controls.py\n",
+    )
+    _write(lean_repo, "check.sh", "#!/bin/sh\nlake env leanchecker DemoTcb.Basic\n")
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r5_trailing_comment_leanchecker_mention_fails(lean_repo: Path):
+    _write(
+        lean_repo,
+        ".github/workflows/tcb.yml",
+        "name: tcb\n"
+        "on: [pull_request]\n"
+        "jobs:\n"
+        "  check:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: python3 scripts/ci_negative_controls.py\n",
+    )
+    _write(lean_repo, "scripts/notes.sh", "lake build  # TODO: leanchecker someday\n")
+    proc = _run(lean_repo)
+    assert proc.returncode != 0
+    assert "R5" in proc.stdout + proc.stderr
+
+
+def test_r6_comment_only_negative_control_fails(lean_repo: Path):
+    (lean_repo / "scripts" / "ci_negative_controls.py").unlink()
+    _write(
+        lean_repo,
+        ".github/workflows/tcb.yml",
+        "name: tcb\n"
+        "on: [pull_request]\n"
+        "jobs:\n"
+        "  check:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: lake env leanchecker DemoTcb.Basic\n",
+    )
+    _write(lean_repo, "scripts/notes.sh", "# planted negative control someday\n")
+    proc = _run(lean_repo)
+    assert proc.returncode != 0
+    assert "R6" in proc.stdout + proc.stderr
+
+
+def test_r6_markdown_only_negative_control_fails(lean_repo: Path):
+    (lean_repo / "scripts" / "ci_negative_controls.py").unlink()
+    _write(
+        lean_repo,
+        ".github/workflows/tcb.yml",
+        "name: tcb\n"
+        "on: [pull_request]\n"
+        "jobs:\n"
+        "  check:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: lake env leanchecker DemoTcb.Basic\n",
+    )
+    _write(lean_repo, "scripts/notes.md", "planted negative control lives in prose only\n")
+    proc = _run(lean_repo)
+    assert proc.returncode != 0
+    assert "R6" in proc.stdout + proc.stderr
 
 
 def test_gate_file_fails_a_violating_fixture(lean_repo: Path):

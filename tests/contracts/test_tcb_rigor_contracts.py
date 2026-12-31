@@ -1,6 +1,6 @@
 """Acceptance contracts for the org-level TCB rigor gate.
 
-C1 — non-Lean checkouts skip and stay green.
+C1 — checkouts that do not claim the TCB standard skip and stay green.
 C2 — a compliant Lean/TCB fixture passes all seven rubric points.
 C3 — each planted violation fails closed.
 C4 — the composite action and reusable workflow expose the `tcb-rigor` suite
@@ -106,6 +106,19 @@ def test_c1_non_lean_checkout_skips(tmp_path: Path) -> None:
     (repo / "README.md").write_text("no lean here\n", encoding="utf-8")
     proc = _run(repo)
     assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "skip" in (proc.stdout + proc.stderr).lower()
+
+
+def test_c1_obligation_checkout_without_tcb_claim_skips(tmp_path: Path) -> None:
+    repo = tmp_path / "obligation"
+    repo.mkdir()
+    _write(repo, "lean-toolchain", "leanprover/lean4:v4.36.0\n")
+    _write(repo, "lakefile.toml", 'name = "Obligations"\n')
+    _write(repo, "Spec.lean", "theorem spec_ok : True := trivial\n#print axioms spec_ok\n")
+    _write(repo, "check.sh", "#!/bin/sh\nlake env leanchecker Spec\n")
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "skip" in (proc.stdout + proc.stderr).lower()
 
 
 def test_c2_compliant_tcb_fixture_passes(tmp_path: Path) -> None:

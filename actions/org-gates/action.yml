@@ -14,7 +14,7 @@ inputs:
     description: "fail the scripts/--help-is-inert gate instead of warning (measured 43% FP before the read-only and exit-code fixes; advisory until a repo opts in)"
     default: "false"
   tcb-rigor:
-    description: "auto (default) grades Lean/TCB checkouts and skips others; true forces grading; false skips"
+    description: "auto (default) grades checkouts that claim the TCB standard and skips others; true forces grading; false skips"
     default: "auto"
 runs:
   using: composite

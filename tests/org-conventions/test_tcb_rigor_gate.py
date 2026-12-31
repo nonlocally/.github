@@ -1,6 +1,6 @@
-"""Org gate: Lean/TCB repositories must satisfy the fail-closed tcb-rigor rubric.
+"""Org gate: repositories that claim the TCB standard must satisfy tcb-rigor.
 
-Non-Lean checkouts skip. In-scope checkouts are graded by `scripts/tcb_rigor.py`.
+Checkouts without a TCB claim skip. In-scope checkouts are graded by `scripts/tcb_rigor.py`.
 Toggle: `ORG_GATE_TCB_RIGOR` = auto (default) | true | false.
 
 Run by reusable workflow `.github/workflows/org-checks.yml` (suite: tcb-rigor).
