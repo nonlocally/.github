@@ -67,16 +67,14 @@ AXIOM_RE = re.compile(rf"(?<![A-Za-z0-9_'.]){_ATTR}{_MODS}axiom\b")
 NAMESPACE_RE = re.compile(rf"(?m)^[ \t]*namespace[ \t]+({_DECL_NAME})")
 _SECTION_MODS = r"(?:(?:private|protected|noncomputable|public|scoped|local)[ \t]+)*"
 SECTION_RE = re.compile(
-    rf"(?m)^[ \t]*{_SECTION_MODS}section(?:[ \t]+({_DECL_NAME}))?[ \t]*$"
+    rf"(?m)^[ \t]*{_ATTR}{_SECTION_MODS}section(?:[ \t]+({_DECL_NAME}))?[ \t]*$"
 )
 MUTUAL_RE = re.compile(r"(?m)^[ \t]*mutual[ \t]*$")
 END_RE = re.compile(rf"(?m)^[ \t]*end(?:[ \t]+({_DECL_NAME}))?[ \t]*$")
 SORRY_RE = re.compile(r"\b(sorry|admit|sorryAx)\b|\bapply\?")
-# `stop` is a tactic only in tactic position. A field or constructor named
-# `stop` is ordinary Lean and must not fail R2/R4.
-STOP_TACTIC_RE = re.compile(
-    r"(?:(?:\bby\b|<;>|;)\s*|(?:^|\n)[ \t]+)stop\b(?!\s*:)"
-)
+# Flag `stop` unless it is a name: a projection (`Cmd.stop`), a constructor
+# or pattern after `|`, or a field/binder followed by `:` / `:=`.
+STOP_TACTIC_RE = re.compile(r"(?<![.\w'])(?<!\|\s)(?<!\|)stop\b(?!\s*:)")
 NATIVE_RE = re.compile(r"\bnative_decide\b|\bofReduceBool\b|\bnative\b")
 PRINT_AXIOMS_REWRITE_RE = re.compile(
     r"\b(?:macro_rules|elab_rules)\b[\s\S]{0,400}printAxioms|printAxioms[\s\S]{0,400}\b(?:macro_rules|elab_rules)\b"

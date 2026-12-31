@@ -807,6 +807,64 @@ def test_r2_stop_field_name_passes(lean_repo: Path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
+def test_r2_stop_bullet_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : True ∧ True := by\n"
+        "  constructor\n"
+        "  · stop\n"
+        "    trivial\n"
+        "  · trivial\n"
+        "#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r2_stop_case_arrow_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : True ∨ True := by\n"
+        "  left\n"
+        "  case inl => stop\n"
+        "             trivial\n"
+        "#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r2_try_stop_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : True := by\n  try stop\n  trivial\n#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r2_all_goals_stop_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : True := by\n  all_goals stop\n  trivial\n#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r2_stop_projection_and_pattern_pass(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "inductive Cmd | start | stop\n"
+        + "def cmdStop := Cmd.stop\n"
+        + "def cmdCode (c : Cmd) := match c with | .stop => 0 | .start => 1\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_r2_stop_constructor_name_passes(lean_repo: Path):
     path = lean_repo / "DemoTcb" / "Basic.lean"
     path.write_text(
@@ -823,6 +881,24 @@ def test_r4_noncomputable_section_inside_namespace_keeps_qualification(lean_repo
         path.read_text(encoding="utf-8")
         + "namespace Optics\n"
         + "noncomputable section\n"
+        + "theorem a1 : True := trivial\n"
+        + "end\n"
+        + "theorem b1 : True := trivial\n"
+        + "end Optics\n"
+        + "#print axioms Optics.a1\n"
+        + "#print axioms Optics.b1\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r4_expose_public_section_inside_namespace_keeps_qualification(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "namespace Optics\n"
+        + "@[expose] public section\n"
         + "theorem a1 : True := trivial\n"
         + "end\n"
         + "theorem b1 : True := trivial\n"

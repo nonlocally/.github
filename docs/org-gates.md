@@ -169,10 +169,10 @@ the kernel replay. Upstream `main` is not required to pass this gate today.
    physics module that imports Mathlib and no Layer 1 TCB module is a
    Mathlib-only physics island and fails.
 2. **Gate E2 compliance** — no `sorry`/`admit`/`sorryAx`, and no `stop` or
-   `apply?` tactics that introduce `sorryAx` (`stop` as a field or
-   constructor name is allowed); no un-derived ad-hoc formula `def`s
-   returning `Real`/`ℝ`/`Float`; an explicit identifier ending in
-   `ValidityRegime` is declared.
+   `apply?` tactics that introduce `sorryAx` (`stop` as a field, binder,
+   constructor, projection, or `|` pattern is allowed); no un-derived
+   ad-hoc formula `def`s returning `Real`/`ℝ`/`Float`; an explicit
+   identifier ending in `ValidityRegime` is declared.
 3. **SHA-256 oracle certificate binding** — no `axiom` declarations,
    including attributed `@[…] axiom`; a hardcoded decimal inequality must be
    linked to a 64-hex SHA-256 oracle certificate recorded in `TCB.md`, Lean
