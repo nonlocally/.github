@@ -924,6 +924,118 @@ def test_r2_first_stop_parenthesized_tactic_fails(lean_repo: Path):
     )
 
 
+def test_r2_first_aligned_bar_stop_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem r1 (p : Prop) : p := by\n"
+        "  first | simp\n"
+        "        | stop\n"
+        "          trivial\n"
+        "#print axioms r1\n",
+        "R2",
+    )
+
+
+def test_r2_first_multiline_alternative_then_stop_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem r2 (p : Prop) : p := by\n"
+        "  first\n"
+        "    | skip\n"
+        "      simp\n"
+        "    | stop\n"
+        "      trivial\n"
+        "#print axioms r2\n",
+        "R2",
+    )
+
+
+def test_r2_first_continuation_under_simp_then_stop_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem r9 (p : Prop) : p := by\n"
+        "  first | simp\n"
+        "    rfl\n"
+        "        | stop\n"
+        "          trivial\n"
+        "#print axioms r9\n",
+        "R2",
+    )
+
+
+def test_r2_first_aligned_stop_paren_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem r4 (p : Prop) : p := by\n"
+        "  first | simp\n"
+        "        | stop (trivial)\n"
+        "#print axioms r4\n",
+        "R2",
+    )
+
+
+def test_r2_first_aligned_stop_body_at_bar_column_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem r6 (p : Prop) : p := by\n"
+        "  first | simp\n"
+        "        | stop\n"
+        "        trivial\n"
+        "#print axioms r6\n",
+        "R2",
+    )
+
+
+def test_r2_first_comment_gap_then_stop_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem v5 (p : Prop) : p := by\n"
+        "  first\n"
+        "  -- try the cheap route\n"
+        "  | simp\n"
+        "  | stop\n"
+        "  trivial\n"
+        "#print axioms v5\n",
+        "R2",
+    )
+
+
+def test_r2_first_cases_stop_pattern_passes(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "inductive Cmd | stop | go\n"
+        + "theorem p4 (c : Cmd) : True := by\n"
+        + "  first\n"
+        + "  | cases c with\n"
+        + "    | stop => trivial\n"
+        + "    | go => trivial\n"
+        + "#print axioms p4\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r2_constructor_named_first_passes(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "inductive Phase | first | stop\n"
+        + "inductive Step | first\n"
+        + "  | stop\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_r2_constructor_doc_comment_between_arms_passes(lean_repo: Path):
     path = lean_repo / "DemoTcb" / "Basic.lean"
     path.write_text(

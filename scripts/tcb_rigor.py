@@ -74,13 +74,15 @@ END_RE = re.compile(rf"(?m)^[ \t]*end(?:[ \t]+({_DECL_NAME}))?[ \t]*$")
 SORRY_RE = re.compile(r"\b(sorry|admit|sorryAx)\b|\bapply\?")
 # Flag `stop` unless it is a name: a projection (`Cmd.stop`), a field/binder
 # followed by `:` / `:=`, or a constructor/pattern after `|`. A `| stop` is a
-# tactic when `first` appears earlier on its line, or when the nearest line
-# above that is not a `|` line or blank ends with `first`.
+# tactic when its `|` group is introduced by `first`, found by column, or when
+# a deeper next line is a tactic body rather than a binder.
 STOP_NAME_RE = re.compile(r"(?<![.\w'])stop\b(?!\s*:)")
-_BAR_BEFORE_STOP = re.compile(r"\|[ \t]*$")
-_STOP_NAME_TAIL = re.compile(r"[ \t]*(?:=>|\||\(|\{|$)")
-_FIRST_ON_LINE = re.compile(r"\bfirst\b")
-_ENDS_WITH_FIRST = re.compile(r"\bfirst\s*$")
+_FIRST_TOKEN = re.compile(r"(?<![.\w'])(?<!\|[ \t])(?<!\|)first\b")
+_BINDER_OPEN = re.compile(
+    r"[ \t]*[({\[⦃][ \t]*[^\W\d][\w'.]*(?:[ \t]+[^\W\d][\w'.]*)*[ \t]*:"
+)
+_NAME_END = re.compile(r"[ \t]*(?:=>|\|)")
+_REST_BLANK = re.compile(r"[ \t]*$")
 NATIVE_RE = re.compile(r"\bnative_decide\b|\bofReduceBool\b|\bnative\b")
 PRINT_AXIOMS_REWRITE_RE = re.compile(
     r"\b(?:macro_rules|elab_rules)\b[\s\S]{0,400}printAxioms|printAxioms[\s\S]{0,400}\b(?:macro_rules|elab_rules)\b"
@@ -432,22 +434,54 @@ def check_r1(root: Path, sources: list[tuple[Path, str, str]]) -> list[str]:
 
 
 def has_stop_tactic(code: str) -> bool:
-    last_non_bar = ""
-    for line in code.splitlines():
-        above_is_first = bool(_ENDS_WITH_FIRST.search(last_non_bar))
+    lines = code.splitlines()
+    nxt: list[int | None] = [None] * len(lines)
+    following: int | None = None
+    for i in range(len(lines) - 1, -1, -1):
+        nxt[i] = following
+        if lines[i].strip():
+            following = i
+    # Non-`|` lines, indents increasing: (indent, line has a `first` token).
+    stack: list[tuple[int, bool]] = []
+    for i, line in enumerate(lines):
+        found = _FIRST_TOKEN.search(line)
+        first_at = found.start() if found else -1
         for match in STOP_NAME_RE.finditer(line):
-            before = line[: match.start()]
-            after = line[match.end() :]
-            if _BAR_BEFORE_STOP.search(before):
-                if _FIRST_ON_LINE.search(before) or above_is_first:
-                    return True
-                if _STOP_NAME_TAIL.match(after):
-                    continue
+            bar = match.start() - 1
+            while bar >= 0 and line[bar] in " \t":
+                bar -= 1
+            if bar < 0 or line[bar] != "|":
                 return True
-            return True
+            end = match.end()
+            if _NAME_END.match(line, end):
+                continue
+            if 0 <= first_at < match.start():
+                return True
+            q = len(stack) - 1
+            while q >= 0 and stack[q][0] > bar:
+                q -= 1
+            if q >= 0 and stack[q][1]:
+                return True
+            if _BINDER_OPEN.match(line, end):
+                continue
+            if not _REST_BLANK.match(line, end):
+                return True
+            nxt_i = nxt[i]
+            if nxt_i is not None:
+                nxt_line = lines[nxt_i]
+                indent = len(nxt_line) - len(nxt_line.lstrip(" \t"))
+                if (
+                    indent > bar
+                    and not nxt_line.lstrip().startswith("|")
+                    and not _BINDER_OPEN.match(nxt_line)
+                ):
+                    return True
         stripped = line.strip()
         if stripped and not stripped.startswith("|"):
-            last_non_bar = stripped
+            indent = len(line) - len(line.lstrip(" \t"))
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            stack.append((indent, first_at >= 0))
     return False
 
 

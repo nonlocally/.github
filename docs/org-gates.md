@@ -171,8 +171,8 @@ the kernel replay. Upstream `main` is not required to pass this gate today.
 2. **Gate E2 compliance** — no `sorry`/`admit`/`sorryAx`, and no `stop` or
    `apply?` tactics that introduce `sorryAx` (`stop` as a field, binder,
    constructor, projection, or `|` pattern is allowed; a `first | stop`
-   alternative is a tactic, including when the `stop` body is on the next
-   line); no un-derived
+   alternative is a tactic, including aligned bars and a `stop` body on the
+   next line); no un-derived
    ad-hoc formula `def`s returning `Real`/`ℝ`/`Float`; an explicit
    identifier ending in `ValidityRegime` is declared.
 3. **SHA-256 oracle certificate binding** — no `axiom` declarations,
