@@ -72,9 +72,13 @@ SECTION_RE = re.compile(
 MUTUAL_RE = re.compile(r"(?m)^[ \t]*mutual[ \t]*$")
 END_RE = re.compile(rf"(?m)^[ \t]*end(?:[ \t]+({_DECL_NAME}))?[ \t]*$")
 SORRY_RE = re.compile(r"\b(sorry|admit|sorryAx)\b|\bapply\?")
-# Flag `stop` unless it is a name: a projection (`Cmd.stop`), a constructor
-# or pattern after `|`, or a field/binder followed by `:` / `:=`.
-STOP_TACTIC_RE = re.compile(r"(?<![.\w'])(?<!\|\s)(?<!\|)stop\b(?!\s*:)")
+# Flag `stop` unless it is a name: a projection (`Cmd.stop`), a field/binder
+# followed by `:` / `:=`, or a constructor/pattern after `|` whose next token
+# ends the name (`=>`, `|`, `(`, `{`, or end of line). `first | stop trivial`
+# is a tactic alternative, not a constructor.
+STOP_NAME_RE = re.compile(r"(?<![.\w'])stop\b(?!\s*:)")
+_BAR_BEFORE_STOP = re.compile(r"\|[ \t]*$")
+_STOP_NAME_TAIL = re.compile(r"[ \t]*(?:=>|\||\(|\{|\n|$)")
 NATIVE_RE = re.compile(r"\bnative_decide\b|\bofReduceBool\b|\bnative\b")
 PRINT_AXIOMS_REWRITE_RE = re.compile(
     r"\b(?:macro_rules|elab_rules)\b[\s\S]{0,400}printAxioms|printAxioms[\s\S]{0,400}\b(?:macro_rules|elab_rules)\b"
@@ -425,13 +429,35 @@ def check_r1(root: Path, sources: list[tuple[Path, str, str]]) -> list[str]:
     return findings
 
 
+def has_stop_tactic(code: str) -> bool:
+    for match in STOP_NAME_RE.finditer(code):
+        before = code[: match.start()]
+        after = code[match.end() :]
+        if _BAR_BEFORE_STOP.search(before) and _STOP_NAME_TAIL.match(after):
+            # `| stop` at end of line is a constructor only when the next
+            # line is not a more-indented tactic body (`first | stop` ⏎ `trivial`).
+            if after.startswith("\n") or after == "":
+                line_start = before.rfind("\n") + 1
+                line = before[line_start:]
+                indent = len(line) - len(line.lstrip(" \t"))
+                rest = after.lstrip("\n")
+                if rest:
+                    next_indent = len(rest) - len(rest.lstrip(" \t"))
+                    nxt = rest.lstrip(" \t")
+                    if next_indent > indent and not nxt.startswith("|"):
+                        return True
+            continue
+        return True
+    return False
+
+
 def check_r2(sources: list[tuple[Path, str, str]]) -> list[str]:
     findings: list[str] = []
     saw_regime = False
     for path, _raw, code in sources:
         if re.search(r"\b\w*ValidityRegime\b", code):
             saw_regime = True
-        if SORRY_RE.search(code) or STOP_TACTIC_RE.search(code):
+        if SORRY_RE.search(code) or has_stop_tactic(code):
             findings.append(f"R2: sorry/admit/sorryAx/stop/apply? in {path.name}")
         for match in FORMULA_DEF_RE.finditer(code):
             body = match.group(2)
@@ -539,7 +565,7 @@ def check_r4(sources: list[tuple[Path, str, str]]) -> list[str]:
     for path, _raw, code in sources:
         if NATIVE_RE.search(code):
             findings.append(f"R4: native_decide/decide native/ofReduceBool in {path.name}")
-        if SORRY_RE.search(code) or STOP_TACTIC_RE.search(code):
+        if SORRY_RE.search(code) or has_stop_tactic(code):
             findings.append(f"R4: sorry/admit/sorryAx/stop/apply? in {path.name}")
         if PRINT_AXIOMS_REWRITE_RE.search(code):
             findings.append(f"R4: macro_rules/elab_rules rewrite #print axioms in {path.name}")

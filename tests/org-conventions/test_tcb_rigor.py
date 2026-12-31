@@ -852,6 +852,41 @@ def test_r2_all_goals_stop_fails(lean_repo: Path):
     )
 
 
+def test_r2_first_stop_alternative_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : True := by\n"
+        "  first | stop\n"
+        "        trivial | simp\n"
+        "#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r2_first_stop_same_line_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : True := by\n"
+        "  first | stop trivial | simp\n"
+        "#print axioms t\n",
+        "R2",
+    )
+
+
+def test_r2_first_later_stop_alternative_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : True := by\n"
+        "  first | simp | stop\n"
+        "               trivial\n"
+        "#print axioms t\n",
+        "R2",
+    )
+
+
 def test_r2_stop_projection_and_pattern_pass(lean_repo: Path):
     path = lean_repo / "DemoTcb" / "Basic.lean"
     path.write_text(
