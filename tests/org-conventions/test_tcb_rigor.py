@@ -958,9 +958,9 @@ def test_r2_first_continuation_under_simp_then_stop_fails(lean_repo: Path):
         "DemoTcb/Cheat.lean",
         "theorem r9 (p : Prop) : p := by\n"
         "  first | simp\n"
-        "    rfl\n"
-        "        | stop\n"
-        "          trivial\n"
+        "          rfl\n"
+        "                    | stop\n"
+        "                      trivial\n"
         "#print axioms r9\n",
         "R2",
     )
@@ -1002,6 +1002,40 @@ def test_r2_first_comment_gap_then_stop_fails(lean_repo: Path):
         "  | stop\n"
         "  trivial\n"
         "#print axioms v5\n",
+        "R2",
+    )
+
+
+def test_r2_nested_first_after_cases_arrow_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem n1 (p : Prop) (h : p ∨ p) : p := by\n"
+        "  cases h with\n"
+        "  | inl h => first\n"
+        "    | simp\n"
+        "    | stop\n"
+        "    trivial\n"
+        "  | inr h => exact h\n"
+        "#print axioms n1\n",
+        "R2",
+    )
+
+
+def test_r2_tactic_quotation_stop_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        'macro "cheat" : tactic => `(tactic| stop (have h : True := trivial))\n',
+        "R2",
+    )
+
+
+def test_r2_tactic_quotation_stop_next_line_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        'macro "cheat" : tactic => `(tactic| stop\n  trivial)\n',
         "R2",
     )
 

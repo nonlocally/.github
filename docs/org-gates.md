@@ -174,7 +174,9 @@ the kernel replay. Upstream `main` is not required to pass this gate today.
    alternative is a tactic, including aligned bars and a `stop` body on the
    next line); no un-derived
    ad-hoc formula `def`s returning `Real`/`ℝ`/`Float`; an explicit
-   identifier ending in `ValidityRegime` is declared.
+   identifier ending in `ValidityRegime` is declared. Tactics built by
+   `macro` or `elab` that admit a goal without a `sorry` or `stop` token
+   are left to the consumer's `#print axioms` audit.
 3. **SHA-256 oracle certificate binding** — no `axiom` declarations,
    including attributed `@[…] axiom`; a hardcoded decimal inequality must be
    linked to a 64-hex SHA-256 oracle certificate recorded in `TCB.md`, Lean

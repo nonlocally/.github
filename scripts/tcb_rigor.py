@@ -83,6 +83,7 @@ _BINDER_OPEN = re.compile(
 )
 _NAME_END = re.compile(r"[ \t]*(?:=>|\|)")
 _REST_BLANK = re.compile(r"[ \t]*$")
+_QUOTE_OPENERS = ("(tactic", "(tacticSeq", "(conv")
 NATIVE_RE = re.compile(r"\bnative_decide\b|\bofReduceBool\b|\bnative\b")
 PRINT_AXIOMS_REWRITE_RE = re.compile(
     r"\b(?:macro_rules|elab_rules)\b[\s\S]{0,400}printAxioms|printAxioms[\s\S]{0,400}\b(?:macro_rules|elab_rules)\b"
@@ -452,6 +453,8 @@ def has_stop_tactic(code: str) -> bool:
                 bar -= 1
             if bar < 0 or line[bar] != "|":
                 return True
+            if line.endswith(_QUOTE_OPENERS, 0, bar):
+                return True
             end = match.end()
             if _NAME_END.match(line, end):
                 continue
@@ -477,7 +480,7 @@ def has_stop_tactic(code: str) -> bool:
                 ):
                     return True
         stripped = line.strip()
-        if stripped and not stripped.startswith("|"):
+        if stripped and (not stripped.startswith("|") or first_at >= 0):
             indent = len(line) - len(line.lstrip(" \t"))
             while stack and stack[-1][0] >= indent:
                 stack.pop()
