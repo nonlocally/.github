@@ -444,6 +444,7 @@ def has_stop_tactic(code: str) -> bool:
             following = i
     # Non-`|` lines, indents increasing: (indent, line has a `first` token).
     stack: list[tuple[int, bool]] = []
+    prev_code = ""
     for i, line in enumerate(lines):
         found = _FIRST_TOKEN.search(line)
         first_at = found.start() if found else -1
@@ -453,7 +454,15 @@ def has_stop_tactic(code: str) -> bool:
                 bar -= 1
             if bar < 0 or line[bar] != "|":
                 return True
-            if line.endswith(_QUOTE_OPENERS, 0, bar):
+            opener = bar - 1
+            while opener >= 0 and line[opener] in " \t":
+                opener -= 1
+            quoted = (
+                line.endswith(_QUOTE_OPENERS, 0, opener + 1)
+                if opener >= 0
+                else prev_code.rstrip(" \t").endswith(_QUOTE_OPENERS)
+            )
+            if quoted:
                 return True
             end = match.end()
             if _NAME_END.match(line, end):
@@ -480,6 +489,8 @@ def has_stop_tactic(code: str) -> bool:
                 ):
                     return True
         stripped = line.strip()
+        if stripped:
+            prev_code = line
         if stripped and (not stripped.startswith("|") or first_at >= 0):
             indent = len(line) - len(line.lstrip(" \t"))
             while stack and stack[-1][0] >= indent:

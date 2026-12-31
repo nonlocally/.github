@@ -1031,6 +1031,33 @@ def test_r2_tactic_quotation_stop_fails(lean_repo: Path):
     )
 
 
+def test_r2_tactic_quotation_space_before_bar_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        'macro "cheat" : tactic => `(tactic | stop (have h : True := trivial))\n',
+        "R2",
+    )
+
+
+def test_r2_tactic_quotation_bar_on_next_line_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        'macro "cheat" : tactic => `(tactic\n  | stop (have h : True := trivial))\n',
+        "R2",
+    )
+
+
+def test_r2_tactic_quotation_space_same_line_body_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        'macro "cheat" : tactic => `(tactic | stop trivial)\n',
+        "R2",
+    )
+
+
 def test_r2_tactic_quotation_stop_next_line_fails(lean_repo: Path):
     _fail_with(
         lean_repo,
