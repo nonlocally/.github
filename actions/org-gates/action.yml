@@ -57,7 +57,7 @@ runs:
         GITHUB_BASE_REF: ${{ github.base_ref }}
         ORG_GATE_PLACEHOLDER_ENFORCE: ${{ inputs.placeholder-enforce }}
         ORG_GATE_HELP_ENFORCE: ${{ inputs.help-enforce }}
-          ORG_GATE_VERIFICATION_ENFORCE: ${{ inputs.verification-enforce }}
+        ORG_GATE_VERIFICATION_ENFORCE: ${{ inputs.verification-enforce }}
         GATE_FILES: ${{ steps.loc.outputs.files }}
         GATE_ROOTDIR: ${{ steps.loc.outputs.org }}/tests/org-conventions
       # GATE_FILES is deliberately unquoted — it is a space-separated file list

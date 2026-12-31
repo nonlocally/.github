@@ -236,3 +236,22 @@ def test_cli_seals_and_prints_identity(tmp_path):
     check = _load()
     assert check.check_file(p.name, p.read_bytes()) == []
     assert check.identity(p.read_bytes(), p.name)["uuid"] in out
+
+
+def test_shared_workflow_passes_verification_enforcement_to_the_gate():
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    action = yaml.safe_load((root / "actions/org-gates/action.yml").read_text())
+    workflow = yaml.safe_load((root / ".github/workflows/org-checks.yml").read_text())
+    on = workflow.get("on", workflow.get(True))
+    inputs = on["workflow_call"]["inputs"]
+    assert inputs["verification-enforce"]["default"] == "false"
+    assert inputs["verification-enforce"]["type"] == "string"
+    assert action["inputs"]["verification-enforce"]["default"] == "false"
+    gates = next(s for s in workflow["jobs"]["org-conventions"]["steps"] if "org-gates" in s.get("uses", ""))
+    assert gates["with"]["verification-enforce"] == '${{ inputs.verification-enforce }}'
+    run = [s for s in action["runs"]["steps"] if "ORG_GATE_VERIFICATION_ENFORCE" in s.get("env", {})]
+    assert len(run) == 1
+    assert run[0]["env"]["ORG_GATE_VERIFICATION_ENFORCE"] == '${{ inputs.verification-enforce }}'
+    assert any("test_verification_actions.py" in s.get("run", "") for s in action["runs"]["steps"])
