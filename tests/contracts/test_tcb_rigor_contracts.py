@@ -124,7 +124,9 @@ def test_c3_sorry_fails_closed(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     proc = _run(repo)
-    assert proc.returncode != 0, proc.stdout + proc.stderr
+    text = proc.stdout + proc.stderr
+    assert proc.returncode != 0, text
+    assert "R2" in text or "R4" in text
 
 
 def test_c4_action_and_workflow_wire_the_suite() -> None:

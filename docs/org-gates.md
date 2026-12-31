@@ -156,27 +156,36 @@ the mutmut checks skip. `self-check.yml` runs this gate against the repo itself.
 `tests/org-conventions/test_tcb_rigor.py` and
 `tests/contracts/test_tcb_rigor_contracts.py`.
 
-**Checks**: the seven-point fail-closed Trusted Computing Base rubric mirrored
-from `Englund-Garage/axiomatic-world-model` and `Englund-Garage/LeanEDA`:
+**Checks**: a mechanical, fail-closed Trusted Computing Base rubric modeled on
+the standards used by `Englund-Garage/axiomatic-world-model` and
+`Englund-Garage/LeanEDA`. This org gate is a textual source/CI check. It does
+not rebuild Lean or read `#print axioms` output; the consumer's own CI does
+the kernel replay. Upstream `main` is not required to pass this gate today.
 
 1. **Pinned Layer 1 TCB import** — `lake-manifest.json` / lakefile pins
    `Englund-Garage/axiomatic-world-model` or `Englund-Garage/LeanEDA` at a
    40-character git revision (Layer 1 packages themselves are exempt). A
    physics module that imports Mathlib and no Layer 1 TCB module is a
    Mathlib-only physics island and fails.
-2. **Gate E2 compliance** — no `sorry`/`admit`; no un-derived ad-hoc formula
-   `def`s returning `Real`/`ℝ`/`Float`; an explicit `ValidityRegime` is
-   declared.
-3. **SHA-256 oracle certificate binding** — no `axiom` declarations; a
-   hardcoded decimal inequality must be linked to a 64-hex SHA-256 oracle
-   certificate recorded in `TCB.md`, Lean sources, or provenance.
-4. **`#print axioms` on every top-level theorem** — each `theorem`/`lemma`
-   has a matching `#print axioms` line; zero `sorry`; zero `native_decide`.
-   Allowed kernel axioms remain `[propext, Classical.choice, Quot.sound]`.
-5. **Independent `leanchecker` replay** — CI or scripts invoke `leanchecker`.
+2. **Gate E2 compliance** — no `sorry`/`admit`/`sorryAx`; no un-derived ad-hoc
+   formula `def`s returning `Real`/`ℝ`/`Float`; an explicit identifier ending
+   in `ValidityRegime` is declared.
+3. **SHA-256 oracle certificate binding** — no `axiom` declarations,
+   including attributed `@[…] axiom`; a hardcoded decimal inequality must be
+   linked to a 64-hex SHA-256 oracle certificate recorded in `TCB.md`, Lean
+   sources, or provenance.
+4. **`#print axioms` on every top-level theorem** — each `theorem`/`lemma`,
+   including attributed and namespaced ones, has a matching `#print axioms`
+   line; zero `sorry`/`sorryAx`; zero `native_decide` / `decide +native` /
+   `ofReduceBool`. This is a textual presence check. The allowed kernel set
+   `[propext, Classical.choice, Quot.sound]` is enforced by the consumer's
+   own axiom audit, not by parsing command output here.
+5. **Independent `leanchecker` replay** — a workflow or script command
+   invokes `leanchecker`. A comment that only mentions the tool does not
+   count.
 6. **Planted negative control** — CI, scripts, or tests wire a planted
    negative control (`ci_negative_controls`, `negative_control`, or
-   `planted_negative`).
+   `planted_negative`) in executable files, not only in prose.
 7. **`TCB.md` proof-carrying summary + review-only provenance staging** —
    `TCB.md` states what is proved and what is assumed; provenance is staged
    (`provenance.json`, `provenance/`, or `staged-writes/`) and marked

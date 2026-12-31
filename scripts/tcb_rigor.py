@@ -54,21 +54,28 @@ PHYSICS_PATH_RE = re.compile(
 )
 SHA256_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
 REV_RE = re.compile(r"\b[0-9a-fA-F]{40}\b")
+_ATTR = r"(?:@\[[^\]]*\][ \t\n]*)*"
+_MODS = r"(?:(?:private|protected|noncomputable|scoped|local|unsafe)[ \t]+)*"
 THEOREM_RE = re.compile(
-    r"(?m)^[ \t]*(?:(?:private|protected|noncomputable|scoped|local)[ \t]+)*"
-    r"(?:theorem|lemma)[ \t]+([A-Za-z_][A-Za-z0-9_'.]*)"
+    rf"(?m)^[ \t]*{_ATTR}{_MODS}(?:theorem|lemma)[ \t]+([A-Za-z_][A-Za-z0-9_'.]*)"
 )
 PRINT_AXIOMS_RE = re.compile(r"(?m)^[ \t]*#print[ \t]+axioms[ \t]+(\S+)")
-AXIOM_RE = re.compile(
-    r"(?m)^[ \t]*(?:(?:private|protected|unsafe|noncomputable)[ \t]+)*axiom\b"
+AXIOM_RE = re.compile(rf"(?<![A-Za-z0-9_'.]){_ATTR}{_MODS}axiom\b")
+NAMESPACE_RE = re.compile(r"(?m)^[ \t]*namespace[ \t]+([A-Za-z_][A-Za-z0-9_'.]*)")
+END_RE = re.compile(r"(?m)^[ \t]*end(?:[ \t]+([A-Za-z_][A-Za-z0-9_'.]*))?[ \t]*$")
+SORRY_RE = re.compile(r"\b(sorry|admit|sorryAx)\b")
+NATIVE_RE = re.compile(
+    r"\bnative_decide\b|\bdecide\s*\+\s*native\b|\bLean\.ofReduceBool\b|\bofReduceBool\b"
+)
+PRINT_AXIOMS_REWRITE_RE = re.compile(
+    r"\b(?:macro_rules|elab_rules)\b[\s\S]{0,400}printAxioms|printAxioms[\s\S]{0,400}\b(?:macro_rules|elab_rules)\b"
 )
 FORMULA_DEF_RE = re.compile(
     r"(?m)^[ \t]*(?:(?:private|protected|noncomputable)[ \t]+)*"
     r"def[ \t]+([A-Za-z_][A-Za-z0-9_']*).*:[ \t]*(?:Real|ℝ|Float)\b[ \t]*:=[ \t]*(.+)$"
 )
-DECIMAL_INEQ_RE = re.compile(
-    r"\d+\.\d+.*(?:<|>|≤|≥|<=|>=)|(?:<|>|≤|≥|<=|>=).*\d+\.\d+"
-)
+DECIMAL_RE = re.compile(r"\d+\.\d+")
+INEQ_RE = re.compile(r"<|>|≤|≥|<=|>=")
 NEGATIVE_MARKERS = (
     "negative_control",
     "negative-control",
@@ -116,6 +123,21 @@ def mask_non_code(text: str) -> str:
             blank(i, j)
             i = j
             continue
+        if c == "'":
+            # Char literal, not an identifier prime (`foo'`). `'\"'` must not
+            # open a string and hide the next declaration.
+            j = i + 1
+            if j < n and chars[j] == "\\":
+                j += 2
+                if j < n and chars[j - 1] in "xuU" and j < n:
+                    while j < n and chars[j] in "0123456789abcdefABCDEF":
+                        j += 1
+            elif j < n and chars[j] != "'":
+                j += 1
+            if j < n and chars[j] == "'":
+                blank(i, j + 1)
+                i = j + 1
+                continue
         if c == '"':
             j = i + 1
             while j < n:
@@ -327,10 +349,10 @@ def check_r2(sources: list[tuple[Path, str, str]]) -> list[str]:
     findings: list[str] = []
     saw_regime = False
     for path, _raw, code in sources:
-        if re.search(r"\bValidityRegime\b", code):
+        if re.search(r"\b\w*ValidityRegime\b", code):
             saw_regime = True
-        if re.search(r"\b(sorry|admit)\b", code):
-            findings.append(f"R2: sorry/admit in {path.name}")
+        if SORRY_RE.search(code):
+            findings.append(f"R2: sorry/admit/sorryAx in {path.name}")
         for match in FORMULA_DEF_RE.finditer(code):
             body = match.group(2)
             if re.search(r"[+\-*/]", body):
@@ -364,7 +386,7 @@ def check_r3(root: Path, sources: list[tuple[Path, str, str]]) -> list[str]:
         if AXIOM_RE.search(code):
             findings.append(f"R3: axiom declaration in {path.name}")
         for lineno, line in enumerate(code.splitlines(), 1):
-            if DECIMAL_INEQ_RE.search(line):
+            if DECIMAL_RE.search(line) and INEQ_RE.search(line):
                 decimal_hits.append(f"{path.name}:{lineno}")
     if decimal_hits:
         blob = _all_text(root, sources)
@@ -378,20 +400,54 @@ def check_r3(root: Path, sources: list[tuple[Path, str, str]]) -> list[str]:
     return findings
 
 
+def _qualified_theorems(code: str) -> list[str]:
+    """Top-level theorem names, qualified by any enclosing `namespace`."""
+    events: list[tuple[int, str, str]] = []
+    for match in NAMESPACE_RE.finditer(code):
+        events.append((match.start(), "ns", match.group(1)))
+    for match in END_RE.finditer(code):
+        events.append((match.start(), "end", match.group(1) or ""))
+    for match in THEOREM_RE.finditer(code):
+        events.append((match.start(), "thm", match.group(1)))
+    events.sort()
+    stack: list[str] = []
+    names: list[str] = []
+    for _pos, kind, value in events:
+        if kind == "ns":
+            stack.append(value)
+        elif kind == "end":
+            if stack and (not value or stack[-1] == value or stack[-1].endswith("." + value)):
+                stack.pop()
+            elif stack:
+                stack.pop()
+        else:
+            names.append(".".join([*stack, value]) if stack else value)
+    return names
+
+
+def _print_covers(printed: set[str], qualified: str) -> bool:
+    if qualified in printed:
+        return True
+    short = qualified.rsplit(".", 1)[-1]
+    return short in printed and sum(1 for p in printed if p == short or p.endswith("." + short)) == 1
+
+
 def check_r4(sources: list[tuple[Path, str, str]]) -> list[str]:
     findings: list[str] = []
     theorems: list[tuple[str, str]] = []
     printed: set[str] = set()
     for path, _raw, code in sources:
-        if re.search(r"\bnative_decide\b", code):
-            findings.append(f"R4: native_decide in {path.name}")
-        if re.search(r"\b(sorry|admit)\b", code):
-            findings.append(f"R4: sorry/admit in {path.name}")
-        for match in THEOREM_RE.finditer(code):
-            theorems.append((match.group(1), path.name))
+        if NATIVE_RE.search(code):
+            findings.append(f"R4: native_decide/decide +native/ofReduceBool in {path.name}")
+        if SORRY_RE.search(code):
+            findings.append(f"R4: sorry/admit/sorryAx in {path.name}")
+        if PRINT_AXIOMS_REWRITE_RE.search(code):
+            findings.append(f"R4: macro_rules/elab_rules rewrite #print axioms in {path.name}")
+        for name in _qualified_theorems(code):
+            theorems.append((name, path.name))
         for match in PRINT_AXIOMS_RE.finditer(code):
             printed.add(match.group(1).rstrip("."))
-    missing = [f"{name} ({fname})" for name, fname in theorems if name not in printed]
+    missing = [f"{name} ({fname})" for name, fname in theorems if not _print_covers(printed, name)]
     if missing:
         findings.append(
             "R4: #print axioms missing for top-level theorem(s): " + ", ".join(missing[:12])
@@ -399,16 +455,30 @@ def check_r4(sources: list[tuple[Path, str, str]]) -> list[str]:
     return findings
 
 
+def _without_comments(text: str) -> str:
+    kept: list[str] = []
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("#") or stripped.startswith("--"):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def check_r5(root: Path) -> list[str]:
-    blob = corpus_text(root, (".github", "scripts"), (".yml", ".yaml", ".py", ".sh", ".lean"))
+    blob = _without_comments(
+        corpus_text(root, (".github", "scripts"), (".yml", ".yaml", ".py", ".sh", ".lean"))
+    )
     if "leanchecker" not in blob:
         return ["R5: independent leanchecker replay is not wired in CI or scripts"]
     return []
 
 
 def check_r6(root: Path) -> list[str]:
-    blob = corpus_text(
-        root, (".github", "scripts", "tests"), (".yml", ".yaml", ".py", ".sh", ".lean", ".md")
+    blob = _without_comments(
+        corpus_text(
+            root, (".github", "scripts", "tests"), (".yml", ".yaml", ".py", ".sh", ".lean")
+        )
     ).lower()
     if not any(marker in blob for marker in NEGATIVE_MARKERS):
         return ["R6: planted negative control is not wired in CI, scripts, or tests"]
@@ -423,7 +493,7 @@ def check_r7(root: Path) -> list[str]:
         tcb_text = ""
     else:
         tcb_text = read_text(tcb)
-        if not re.search(r"\b(prove[dn]?|assum(?:ed|ption)|kernel|axiom)", tcb_text, re.I):
+        if not re.search(r"\b(proved|proven|assumed|assumption|kernel|axioms?)\b", tcb_text, re.I):
             findings.append("R7: TCB.md does not summarize what is proved and what is assumed")
     prov = provenance_paths(root)
     if not prov:

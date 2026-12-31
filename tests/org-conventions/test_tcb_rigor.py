@@ -158,6 +158,7 @@ def test_force_on_grades_a_non_lean_repo(tmp_path: Path):
     (repo / "README.md").write_text("hello\n", encoding="utf-8")
     proc = _run(repo, env={"ORG_GATE_TCB_RIGOR": "true"})
     assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "R1" in proc.stdout + proc.stderr
 
 
 def test_r1_mathlib_only_physics_island_fails(lean_repo: Path):
@@ -366,3 +367,173 @@ def test_r7_missing_review_only_provenance_fails(lean_repo: Path):
     proc = _run(lean_repo)
     assert proc.returncode != 0
     assert "R7" in proc.stdout + proc.stderr
+
+
+def _fail_with(lean_repo: Path, rel: str, text: str, code: str) -> None:
+    _write(lean_repo, rel, text)
+    proc = _run(lean_repo)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode != 0, out
+    assert code in out, out
+
+
+def test_r3_attributed_axiom_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "@[simp] axiom cheatA : (1 : Nat) = 2\n",
+        "R3",
+    )
+
+
+def test_r4_attributed_theorem_without_print_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "import QITFoundation\n"
+        "@[simp] theorem neverPrinted : True := trivial\n",
+        "R4",
+    )
+
+
+def test_r4_sorry_ax_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : False := sorryAx False false\n#print axioms t\n",
+        "R4",
+    )
+
+
+def test_r4_decide_plus_native_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem t : 2 + 2 = 4 := by decide +native\n#print axioms t\n",
+        "R4",
+    )
+
+
+def test_r3_char_literal_quote_does_not_hide_axiom(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "def q : Char := '\"'\naxiom cheatB : False\ndef s : String := \"x\"\n",
+        "R3",
+    )
+
+
+def test_r3_char_literal_adjacent_axiom_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "def c : Char := 'a'axiom cheatC : False\n",
+        "R3",
+    )
+
+
+def test_r4_namespaced_print_axioms_passes(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "namespace Foo\ntheorem bar : True := trivial\nend Foo\n#print axioms Foo.bar\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r7_tcb_md_without_proved_or_assumed_fails(lean_repo: Path):
+    _write(lean_repo, "TCB.md", "# TCB\n\nProvenance is staged review-only.\n")
+    proc = _run(lean_repo)
+    assert proc.returncode != 0
+    assert "R7" in proc.stdout + proc.stderr
+
+
+def test_r7_provenance_without_review_only_marker_fails(lean_repo: Path):
+    _write(lean_repo, "provenance.json", '{"theorems": ["demo_ok"]}\n')
+    _write(
+        lean_repo,
+        "TCB.md",
+        "# TCB\n\nProved: `demo_ok`.\nAssumed: kernel axioms.\n",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode != 0
+    assert "R7" in proc.stdout + proc.stderr
+
+
+def test_lean_source_alone_puts_repo_in_scope(tmp_path: Path):
+    repo = tmp_path / "lean-only"
+    repo.mkdir()
+    (repo / "Scratch.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+    proc = _run(repo)
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "skip" not in (proc.stdout + proc.stderr).lower()
+
+
+def test_r5_comment_only_leanchecker_mention_fails(lean_repo: Path):
+    _write(
+        lean_repo,
+        ".github/workflows/tcb.yml",
+        "name: tcb\n"
+        "on: [pull_request]\n"
+        "jobs:\n"
+        "  check:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: python3 scripts/ci_negative_controls.py\n",
+    )
+    _write(lean_repo, "scripts/notes.sh", "# TODO: someday run leanchecker here\n")
+    proc = _run(lean_repo)
+    assert proc.returncode != 0
+    assert "R5" in proc.stdout + proc.stderr
+
+
+def _run_gate_like_the_action(root: Path) -> subprocess.CompletedProcess:
+    gate = ROOT / "tests" / "org-conventions" / "test_tcb_rigor_gate.py"
+    env = {
+        **os.environ,
+        "REPO_ROOT": str(root),
+        "ORG_REPO_ROOT": str(ROOT),
+    }
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(gate),
+            "-q",
+            "--timeout=30",
+            "--rootdir",
+            str(ROOT / "tests" / "org-conventions"),
+            "-p",
+            "no:cacheprovider",
+            "--tb=short",
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_gate_file_passes_a_compliant_fixture(lean_repo: Path):
+    proc = _run_gate_like_the_action(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_gate_file_fails_a_violating_fixture(lean_repo: Path):
+    _write(
+        lean_repo,
+        "DemoTcb/Basic.lean",
+        "import QITFoundation\n"
+        "structure ValidityRegime where\n"
+        "  lo : Real\n"
+        "theorem demo_ok : True := sorry\n"
+        "#print axioms demo_ok\n",
+    )
+    proc = _run_gate_like_the_action(lean_repo)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode != 0, out
+    assert "R2" in out or "R4" in out
