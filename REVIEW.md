@@ -17,6 +17,8 @@ Review every pull request in these passes, in this order:
    contract, including its acceptance criteria? Flag scope that was not asked for.
 4. **Formal and TCB invariants.** For Lean and other formal work, check that verification claims are backed by an anchored trusted computing base and proof-carrying evidence, that no `sorry`, added `axiom`, or unreviewed toolchain or dependency change slips in, and that test or proof results shown in the PR were produced by the committed code.
 
+For reproduction and verification changes, also apply [REUSABLE_VERIFICATION_ACTIONS_POLICY.md](REUSABLE_VERIFICATION_ACTIONS_POLICY.md): require every test for the reproduction type, model-computed data, hashed executable Actions submitted through kg-submissions, and reuse of existing Actions or a recorded justification for a new one.
+
 ## Risk tiers
 
 State the tier in the PR description. When in doubt, pick the higher tier.

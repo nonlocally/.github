@@ -28,6 +28,11 @@ on:
         required: false
         default: "false"
         type: string
+      verification-enforce:
+        description: "Fail the verification-Action contract header gate instead of warning (per-repo opt-in)"
+        required: false
+        default: "false"
+        type: string
 
 permissions:
   contents: read
@@ -53,6 +58,7 @@ jobs:
           python-version: ${{ inputs.python-version }}
           placeholder-enforce: ${{ inputs.placeholder-enforce }}
           help-enforce: ${{ inputs.help-enforce }}
+          verification-enforce: ${{ inputs.verification-enforce }}
 
   contract-health:
     name: Contract health

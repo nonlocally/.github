@@ -1,8 +1,8 @@
 # Org gates
 
 The `conventions` suite of `nonlocally/.github/actions/org-gates` (called from every
-consumer via the reusable workflow `.github/workflows/org-checks.yml`) runs four gates on
-every pull request. All four are **scoped to the PR's own range** — the diff between the
+consumer via the reusable workflow `.github/workflows/org-checks.yml`) runs five gates on
+every pull request. All five are **scoped to the PR's own range** — the diff between the
 PR's base and head — never a full-repo sweep, so pre-existing debt in a repo only surfaces
 when a PR actually touches it (see `tests/org-conventions/_orggate.py`).
 
@@ -120,6 +120,18 @@ subject lines on recent commits (with a Copilot-initial-plan exemption), and a s
 fixing the violation — this gate predates the confidential/placeholder gates and does not use
 `.confidential-allow` or `# gate: allow-placeholder`.
 
+## verification-actions (staged)
+
+**File**: `tests/org-conventions/test_verification_actions.py`, calling `scripts/check_verification_actions.py`
+
+**Checks**: added and modified reproduction-verification source files carry exactly the six required header fields (`contract_version`, `applies_to`, `inputs`, `outputs`, `threshold`, `sha256`), the SHA-256 matches the file body, and the program is not identical to another verification program in the repository. See [REUSABLE_VERIFICATION_ACTIONS_POLICY.md](../REUSABLE_VERIFICATION_ACTIONS_POLICY.md).
+
+**Scope**: only files added, modified or renamed in the PR range. Symlinks and deleted files are ignored for content checks, but deleting or renaming a file under an enforced directory still counts as touching that directory.
+
+**Fails when**: the repository contains a root `.verification-actions.yml` on the base or head; `verification-enforce: "true"` is passed by the consumer; the pull request touches `verification/` on or after 2027-01-08 UTC; it touches `reproductions/` or `replicas/` on or after 2027-01-15 UTC; or, from 2027-02-01 UTC, it changes any detected verification program. Otherwise, findings and lint errors are `::warning` annotations and the job passes.
+
+---
+
 ## contract-health (second suite)
 
 **File**: `tests/org-conventions/test_contract_health.py`, selected with
@@ -130,7 +142,7 @@ default; these are the only two suites the action accepts).
 `test_*.py`, and that a Python repo configuring `[tool.pytest…]` also configures
 `[tool.mutmut]` with a non-empty `paths_to_mutate`.
 
-**Scope**: repo-wide, NOT PR-scoped — unlike the four `conventions` gates, this one asks a
+**Scope**: repo-wide, NOT PR-scoped — unlike the five `conventions` gates, this one asks a
 question about the repo's shape, which a diff cannot answer. A repo adopting it therefore
 goes red until it complies, which is why it is a separate suite rather than a fifth gate.
 

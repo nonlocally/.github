@@ -1,5 +1,7 @@
 # Contract Testing Guide
 
+> See also [REUSABLE_VERIFICATION_ACTIONS_POLICY.md](../REUSABLE_VERIFICATION_ACTIONS_POLICY.md) for reusable verification tests of reproductions and their staged enforcement.
+
 ## What are contracts?
 
 A contract is a pair of files that define what a feature must do:
