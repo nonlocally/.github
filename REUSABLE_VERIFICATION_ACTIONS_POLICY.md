@@ -1,0 +1,214 @@
+# Reusable Verification Actions Policy
+
+> **Status**: Required (org-wide)
+> **Effective**: 2026-12-31
+> **Scope**: Every repository in **nonlocally** that creates or changes a reproduction, or code that verifies one
+> **Companion to**: [REVIEW.md](./REVIEW.md), [docs/contract-testing.md](./docs/contract-testing.md), [docs/org-gates.md](./docs/org-gates.md)
+> **Checker**: `scripts/check_verification_actions.py`, run by `tests/org-conventions/test_verification_actions.py` through the shared `org-checks.yml` workflow
+
+## Principle
+
+**Write each verification test once, as an executable Action, and reuse it for every applicable asset.** A reproduction is accepted only when every test required for its type passes. A visual or pixel similarity score on its own never passes.
+
+The word "Action" in this policy means a node in neo4j-shared, not a GitHub Action.
+
+## 1. Tests by reproduction type (RVA-1)
+
+Every paper figure, table, equation, text passage, page layout, CAD model and physical twin MUST be linked to the full set of reusable tests for its type. The required set is linked once to the asset-type node in neo4j-shared; individual assets inherit it and may add tests. Removing a required test from the type requires a reviewed kg-submissions change.
+
+| Reproduction type | Required checks |
+|---|---|
+| Figure (and every panel and inset) | The ten atomic figure tests below |
+| Table | Rows, columns and headers; every cell value, unit and uncertainty; captions and footnotes; agreement with the source data or model |
+| Equation | Parsed symbolic equivalence, with numerical sampling where symbolic proof is unavailable; symbols, subscripts, units and domains; typesetting and numbering |
+| Text | Completeness, order and exact content against the source; headings, references and footnotes; no added or dropped passages |
+| Page layout | Page count and size, margins, columns, reading order, placement of figures, tables and captions, fonts, overflow and overlap |
+| CAD or physical twin | Geometry and dimensions with units and tolerances; topology and connectivity; interference and clearances; materials and interfaces; physical behavior against the anchored model or measurements within its validity regime; visual residual for rendered comparisons |
+
+### Figure tests
+
+| ID | Atomic test | Must compare |
+|---|---|---|
+| FIG-AXES | Axes | Limits, linear/log or other scale, major and minor ticks, tick labels, axis titles, rotation and skew |
+| FIG-FONTS | Fonts | Family, size, weight, style and color of every text element |
+| FIG-STYLE | Colors and line styles | Each series' color, dash pattern and line width, plus background and grid |
+| FIG-MARKERS | Markers | Shape, size, fill, edge and placement per series |
+| FIG-LEGEND | Legend | Presence, entries, order, position, frame and styling |
+| FIG-INSETS | Insets | Number, position, size and frame; run every applicable figure test again inside each inset and panel |
+| FIG-ANNOTATIONS | Annotations | Title and annotation text, placement, arrows and computed values |
+| FIG-DATA | Data series | Agreement of every plotted series with the recorded model output, within the bound tolerance |
+| FIG-NULLING | Neurosymbolic Nulling residual | Signed difference and residual in every region (axes, legend, each panel, each inset and annotations), at Gaussian scales σ = 8, 4, 2, 1 and 0 |
+| FIG-VLM | Visual review | A vision-language model reviews the original, the reproduction and the signed diff. Any observed material discrepancy vetoes the pass |
+
+- Physical figure data, waveforms, eye diagrams and quantitative annotations MUST be computed from physics anchored in the shared TCB indexed in neo4j-shared (`Englund-Garage/axiomatic-world-model`, including LeanEDA for EDA calculations). Record equations, parameter provenance, data, simulation jobs and Lean certificates. Fitted model parameters MUST be labeled as fitted. Copied or hand-entered values and appearance-only fits fail.
+- Neurosymbolic Nulling MUST recover the full presentation: fonts, skew, colors, ticks, line widths, markers, legend and inset placement. Presentation parameters are separate from data parameters. Nulling MUST NOT change the model-computed data.
+- A test may be **not applicable** only when that feature is absent from both the original and the reproduction (for example, no legend or no inset). Record that determination as a `not_applicable` result with evidence. FIG-DATA, FIG-NULLING and FIG-VLM are always required for figures.
+- **Fail closed.** A missing, skipped, errored or timed-out required test, a hash mismatch, or a single failed region fails the asset. A VLM review can veto a pass but cannot turn a failed test into a pass. Loosening a threshold after seeing a failure requires a separate reviewed change with a recorded reason.
+
+## 2. Verification nodes are executable Actions (RVA-2)
+
+Each verification node MUST be an `:Action` node in neo4j-shared with `kind = "verification"`. Neo4j properties cannot hold maps, so structured fields are stored as canonical JSON strings.
+
+| Property | Requirement |
+|---|---|
+| `uuid` | Content-addressed identifier defined in RVA-3 |
+| `asset_types` | List of asset types the test supports, such as `figure`, `panel`, `inset`, `table`, `equation`, `text`, `page` or `cad` |
+| `content` | The executable program itself, including its contract header |
+| `content_sha256` | SHA-256 of the exact stored `content` bytes |
+| `program_sha256` | SHA-256 defined below; stable whether or not the header contains its own hash |
+| `language` | Program language |
+| `contract` | Versioned contract, for example `notegraph.verify.axes/1` |
+| `inputs_json`, `outputs_json` | Declared input and output schemas, with units where the value is a physical quantity |
+| `default_threshold_json` | Generic default threshold: metric, comparison operator and value |
+| `runner` | `propagator:<image>`, with the container image pinned by digest in `runner_image` |
+
+Link each Action to the relevant asset-type node or asset instance:
+
+```text
+(:Action)-[:APPLIES_TO {threshold_json, roi_json, params_json}]->(asset type or asset)
+```
+
+All nodes, bindings and results MUST be submitted only through a pull request to `Englund-Garage/kg-submissions` (or its sanctioned submission interface that creates such a pull request). Never write directly to any graph. Batch results into one submission per job or document where practical. Submissions remain untrusted until verified under the kg-submissions rules; publishing an Action does not certify it.
+
+Published Actions are immutable. Changing the program or its contract creates a new Action with `DERIVED_FROM` pointing to the previous one. Existing results stay attached to the program that produced them.
+
+### Program header and identity
+
+Put a contract header in the first 30 lines of every verification program. Generate it with:
+
+```bash
+python3 /path/to/org-github/scripts/check_verification_actions.py \
+  --seal verification_actions/axes.py --contract notegraph.verify.axes/1
+python3 /path/to/org-github/scripts/check_verification_actions.py \
+  --id verification_actions/axes.py
+```
+
+```python
+# verification-action-contract: notegraph.verify.axes/1
+# verification-action-sha256: 020eca1e13f872ccf73e36b30a46dbac7ae4373b73e9366185bd4c9e54b5cc19
+def verify(original, reproduced, binding):
+    return compare_axes(original, reproduced, binding)
+```
+
+Use `//` comments for JavaScript, TypeScript, Go and Rust, `--` for Lean, and `#` for Python, shell, Julia and Ruby.
+
+`program_sha256` is the SHA-256 of the exact UTF-8 file bytes after removing only the `verification-action-sha256` line. Only that line is excluded because a file cannot contain the hash of itself. The contract remains part of the hash.
+
+The UUID is UUIDv5 in namespace `uuid5(NAMESPACE_URL, "urn:verification-action:v1")`. The name is the compact JSON array `[language, contract, program_sha256]`, with no spaces. File paths, repository names and asset names are not part of the identity. The same program in the same language and contract therefore yields the same node in every organization.
+
+Shared helper code MUST be another Action linked by `REUSES`, and the caller MUST pin each dependency by UUID and program hash. Dependencies embedded in the program are part of its hashed bytes.
+
+### Running and recording results
+
+Before execution, the runner MUST recompute both hashes, validate inputs and resolve the binding. It MUST refuse to run on a mismatch.
+
+Each run emits a `:VerificationResult`:
+
+```text
+(:VerificationResult)-[:USES]->(:Action)
+(:VerificationResult)-[:VERIFIES]->(asset)
+(:VerificationResult)-[:HAS_EVIDENCE]->(:Evidence)
+```
+
+The result records the Action UUID, asset UUID, `program_sha256`, contract version, effective binding and its SHA-256, the SHA-256 of the original and reproduced inputs, the **Propagator job ID**, `status` (`pass`, `fail`, `error` or `not_applicable`), measured value and threshold, and evidence with SHA-256 hashes (signed diffs, diff crops, comparison tables or VLM review). Keep previous results; a new run adds a new result. Changing the source, the reproduction, the Action or the binding makes earlier results stale, and the affected tests MUST be rerun before the asset is claimed as passing.
+
+## 3. Reuse before creating (RVA-3)
+
+Follow these steps in order:
+
+1. **Read neo4j-shared** for existing verification Actions by asset type and contract (query below).
+2. If an existing Action implements the required behavior, **reuse it**. Add an `APPLIES_TO` binding and a `REUSES` link; do not copy its code.
+3. If existing Actions implement it except for a constant such as a threshold, region or label, **parameterize** the existing Action through its binding. If the existing code cannot accept that parameter, propose one generalized replacement and retire the old version through a reviewed submission.
+4. If a larger check can be assembled from existing tests, create or reuse a composite Action with `REUSES` links to those tests.
+5. Only if none of these works, compute the content-addressed UUID, check for that UUID again, and submit a new Action. The PR MUST list the candidate Actions considered and explain why each is insufficient.
+6. If neo4j-shared cannot be read, stop and retry later. An unavailable graph is not an empty search result.
+
+### Lookup query
+
+Parameters: `$contract`, `$asset_type`. The query includes legacy actions stored as `CodeObject` nodes.
+
+```cypher
+CALL {
+  MATCH (a:Action) WHERE a.kind = 'verification' RETURN a
+  UNION
+  MATCH (a:CodeObject) WHERE a.kind = 'action' RETURN a
+}
+WITH a
+WHERE coalesce(a.contract, a.action_protocol) = $contract
+  AND coalesce(a.deprecated, false) = false
+OPTIONAL MATCH (a)-[:APPLIES_TO]->(target)
+WITH a, collect(target) AS targets
+WHERE $asset_type IN coalesce(a.asset_types, [])
+   OR any(t IN targets WHERE t.asset_type = $asset_type)
+   OR NOT a:Action
+RETURN a.uuid AS uuid,
+       a.program_sha256 AS program_sha256,
+       a.content_sha256 AS content_sha256,
+       COUNT { MATCH (consumer)-[:REUSES]->(a) } AS reuse_links,
+       COUNT { MATCH (a)-[:APPLIES_TO]->() } AS bindings,
+       COUNT { MATCH (:VerificationResult)-[:USES]->(a) } AS runs
+ORDER BY reuse_links DESC, bindings DESC, runs DESC, uuid
+```
+
+If no exact contract matches, repeat the lookup for compatible contracts covering the same asset type before writing new code. Also search legacy `:VerificationTest` nodes for the same asset type. A legacy node may be reused only if its executable code, contract and hash can be verified; otherwise submit a migrated `:Action` linked to it with `DERIVED_FROM`.
+
+### Content addressing
+
+Identical programs MUST resolve to the same node. Count usage from the graph rather than storing a counter on the immutable Action:
+
+- **Reuse count**: distinct papers, documents, twins and composite Actions that link to the Action with `REUSES`.
+- **Binding count**: distinct assets and asset types connected through `APPLIES_TO`.
+- **Run count**: distinct `:VerificationResult` nodes produced by the Action.
+
+Show these counts, with the most-reused compatible Actions first, in every lookup tool.
+
+### Duplicate audit
+
+The kg-submissions audit flags new verification Actions that duplicate or nearly duplicate an existing Action in the same submission or in neo4j-shared. An exact duplicate MUST reuse the existing node. A near duplicate is held and returned with the existing UUID and a request to add a parameter instead of forking. A different Action is allowed only with a recorded justification and, where applicable, lineage. See the kg-submissions duplicate-audit proposal (issue #83, visible to members with access) for the audit implementation; until it lands, reviewers MUST perform this comparison manually.
+
+### Instance-specific values
+
+Thresholds, regions of interest, asset identifiers, file paths and other instance-specific values MUST NOT be hardcoded in shared verification code. Put them on the `APPLIES_TO` edge or in the run binding.
+
+Resolve each parameter in this order, later entries overriding earlier ones: Action default, asset-type `APPLIES_TO`, asset-instance `APPLIES_TO`, run binding. A run binding may narrow a region only for a declared subtest and may only tighten a threshold, never loosen it. Store the resolved binding with the result. Generic algorithmic constants that define the test itself may remain in the code.
+
+### Lineage
+
+- `(consumer)-[:REUSES]->(:Action)`: a paper, document, twin or composite Action uses an existing verification Action.
+- `(new:Action)-[:DERIVED_FROM]->(previous:Action)`: a new version or justified derivative originated from an earlier Action.
+
+Deprecate an old Action by submitting a deprecation through kg-submissions and pointing consumers to its replacement. Do not delete Actions that have results.
+
+## 4. Enforcement and rollout
+
+| Requirement | Enforced by |
+|---|---|
+| RVA-1 complete tests and model-computed data | The documentation/reproduction unfold or acceptance Action, which checks that every required result exists and passes; PR review |
+| RVA-2 executable, hashed Actions and results | Submission audit, runner hash check, repository header lint, PR review |
+| RVA-3 lookup, parameterization and lineage | kg-submissions duplicate audit, PR template checklist, PR review |
+
+The shared CI lint checks added and modified files in the pull request. It detects files conventionally named `verify_*`, `verifier_*`, `verification_*`, `*_verification` or `*_verifier`, files in `verification_actions/`, `verification-actions/`, `verification_tests/` or `verification-tests/`, and any supported source file containing a verification-action header. Ordinary unit tests are outside its naming rules. It checks the contract, hash integrity and identical copies in the same repository.
+
+The lint is **advisory by default**: findings appear as GitHub warnings and do not fail the workflow. After reviewing its warnings, a repository can opt in:
+
+```yaml
+jobs:
+  org-checks:
+    uses: nonlocally/.github/.github/workflows/org-checks.yml@main
+    with:
+      verification-enforce: "true"
+```
+
+Advisory CI does not relax acceptance: a reproduction still cannot be claimed as verified unless RVA-1 through RVA-3 hold. Those reviewer and acceptance checks apply now.
+
+Repositories keep their own PR templates when they define one; add the same checklist item to those templates. GitHub's default org templates and workflows are not automatically applied to every repository, so each repository remains responsible for calling `org-checks.yml`.
+
+Existing reproductions: apply this policy when a reproduction is next changed and whenever it is presented as verified. Earlier results that lack the required tests remain unverified.
+
+### Schema transition
+
+As of 2026-12-31, the kg-submissions schema snapshot does not include `:Action`, `:VerificationResult`, `APPLIES_TO` or `REUSES`. Declare them in the submission manifest and wait for the normal owner review, or wait until the schema is extended (the kg-submissions duplicate-audit proposal (issue #83, visible to members with access)). Use existing `MathObject` UUID keys for these nodes to preserve compatibility with the current graph. Do not substitute a direct graph write, and do not create per-paper labels.
+
+Reviewers block a pull request that omits required tests, claims a pass from pixel similarity alone, writes to a graph directly, or introduces duplicate verification code without a justification.
+
+The same contract and identity rules apply in Englund-Garage, so Actions are reusable across both organizations.

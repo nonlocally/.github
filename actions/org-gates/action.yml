@@ -13,6 +13,9 @@ inputs:
   help-enforce:
     description: "fail the scripts/--help-is-inert gate instead of warning (measured 43% FP before the read-only and exit-code fixes; advisory until a repo opts in)"
     default: "false"
+  verification-enforce:
+    description: "fail the verification-Action contract header gate instead of warning"
+    default: "false"
 runs:
   using: composite
   steps:
@@ -35,7 +38,7 @@ runs:
         org="$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
         d="$org/tests/org-conventions"
         case "$SUITE" in
-          conventions)     files="test_pr_conventions.py test_scripts_help_is_inert.py test_no_confidential_blobs.py test_no_placeholders_added.py";;
+          conventions)     files="test_pr_conventions.py test_scripts_help_is_inert.py test_no_confidential_blobs.py test_no_placeholders_added.py test_verification_actions.py";;
           contract-health) files="test_contract_health.py";;
           *) echo "::error::unknown suite '$SUITE'"; exit 2;;
         esac
@@ -54,6 +57,7 @@ runs:
         GITHUB_BASE_REF: ${{ github.base_ref }}
         ORG_GATE_PLACEHOLDER_ENFORCE: ${{ inputs.placeholder-enforce }}
         ORG_GATE_HELP_ENFORCE: ${{ inputs.help-enforce }}
+          ORG_GATE_VERIFICATION_ENFORCE: ${{ inputs.verification-enforce }}
         GATE_FILES: ${{ steps.loc.outputs.files }}
         GATE_ROOTDIR: ${{ steps.loc.outputs.org }}/tests/org-conventions
       # GATE_FILES is deliberately unquoted — it is a space-separated file list
