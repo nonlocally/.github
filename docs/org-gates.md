@@ -120,17 +120,15 @@ subject lines on recent commits (with a Copilot-initial-plan exemption), and a s
 fixing the violation — this gate predates the confidential/placeholder gates and does not use
 `.confidential-allow` or `# gate: allow-placeholder`.
 
-## verification-actions (advisory)
+## verification-actions (staged)
 
 **File**: `tests/org-conventions/test_verification_actions.py`, calling `scripts/check_verification_actions.py`
 
-**Checks**: added and modified reproduction-verification source files carry a versioned `verification-action-contract` and a matching `verification-action-sha256` header, and are not identical to another verification program in the repository. See [REUSABLE_VERIFICATION_ACTIONS_POLICY.md](../REUSABLE_VERIFICATION_ACTIONS_POLICY.md).
+**Checks**: added and modified reproduction-verification source files carry exactly the six required header fields (`contract_version`, `applies_to`, `inputs`, `outputs`, `threshold`, `sha256`), the SHA-256 matches the file body, and the program is not identical to another verification program in the repository. See [REUSABLE_VERIFICATION_ACTIONS_POLICY.md](../REUSABLE_VERIFICATION_ACTIONS_POLICY.md).
 
-**Scope**: only files added, modified or renamed in the PR range. Symlinks and deleted files are ignored.
+**Scope**: only files added, modified or renamed in the PR range. Symlinks and deleted files are ignored for content checks, but deleting or renaming a file under an enforced directory still counts as touching that directory.
 
-**Fails when**: `verification-enforce: "true"` is passed by the consumer. By default, findings and lint errors are `::warning` annotations and the job passes. To fix a finding, reuse an existing verification Action or seal the new program with `scripts/check_verification_actions.py --seal FILE --contract NAME/1`.
-
----
+**Fails when**: the repository contains a root `.verification-actions.yml` on the base or head; `verification-enforce: "true"` is passed by the consumer; the pull request touches `verification/` on or after 2027-01-08 UTC; it touches `reproductions/` or `replicas/` on or after 2027-01-15 UTC; or, from 2027-02-01 UTC, it changes any detected verification program. Otherwise, findings and lint errors are `::warning` annotations and the job passes.
 
 ---
 

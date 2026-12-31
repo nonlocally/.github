@@ -9,6 +9,7 @@
 
 ## Checklist
 - [ ] Reproduction/verification changes reuse existing verification Actions or justify a new one; Actions are content-addressed and submitted via kg-submissions (see [reusable verification policy](REUSABLE_VERIFICATION_ACTIONS_POLICY.md); not applicable otherwise)
+- [ ] For a new verification Action: the six-field header is valid and the manual duplicate-check reviewer checklist in [REUSABLE_VERIFICATION_ACTIONS_POLICY.md](REUSABLE_VERIFICATION_ACTIONS_POLICY.md) is recorded (until kg-submissions #83 lands; not applicable otherwise)
 - [ ] Reproduction/verification changes reuse existing verification Actions or justify a new one; Actions are content-addressed and submitted via kg-submissions (see [reusable verification policy](REUSABLE_VERIFICATION_ACTIONS_POLICY.md); not applicable otherwise)
 - [ ] Branch is up to date with `main`
 - [ ] Commit messages follow conventional format (`feat:`, `fix:`, etc.)

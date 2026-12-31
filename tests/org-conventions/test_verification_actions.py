@@ -1,6 +1,6 @@
 """Org gate: changed reproduction-verification code must carry a valid contract header.
 
-Advisory by default; repos opt into failure with verification-enforce: "true".
+Advisory initially; staged dates, .verification-actions.yml, and verification-enforce enable failures. Input:: "true".
 Run locally: REPO_ROOT=<repo> pytest tests/org-conventions/test_verification_actions.py -v -s --timeout=30
 """
 from __future__ import annotations
@@ -33,18 +33,35 @@ def enforced() -> bool:
     return os.environ.get("ORG_GATE_VERIFICATION_ENFORCE", "").strip().lower() in ("1", "true")
 
 
+def current_date():
+    return None
+
+
 def test_changed_verification_code_has_contract_headers():
     root = repo_root()
+    strict = enforced()
     try:
         check = _load()
-        findings = check.scan(root, range_base(root))
+        base = range_base(root)
+        reason = check.blocking_reason(root, base, current_date())
+        strict = strict or reason is not None
+        findings = check.scan(root, base)
         report = check.annotation
-    except Exception as exc:  # an advisory rollout must not break unrelated consumers
-        if enforced():
+    except Exception as exc:  # advisory rollout must not break unrelated consumers
+        if not strict:
+            # Git history may be unavailable; a checkout's marker still indicates opt-in.
+            try:
+                check = _load()
+                today = current_date() or check.datetime.now(check.timezone.utc).date()
+                strict = today >= check.OPT_IN_BLOCKING and (root / check.OPT_IN_FILE).exists()
+            except Exception:
+                pass
+        if strict:
             raise
         print(f"::warning::verification-action lint could not run: {type(exc).__name__}: {str(exc).replace(chr(10), ' ')}")
         return
-    strict = enforced()
+    if reason:
+        print(f"verification-action lint is blocking: {reason}")
     for f in findings:
         print(report(f, strict))
     if strict:
@@ -82,14 +99,24 @@ def repo(tmp_path: Path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("GITHUB_BASE_REF", "main")
     monkeypatch.setenv("REPO_ROOT", str(root))
+    from datetime import date
+    monkeypatch.setattr(sys.modules[__name__], "current_date", lambda: date(2027, 1, 1))
     return root
 
 
 BODY = "def verify(original, reproduced, binding):\n    return original == reproduced\n"
 
 
+META = {
+    "applies_to": ["figure", "panel", "inset"],
+    "inputs": {"original": "image", "reproduced": "image", "binding": "object"},
+    "outputs": {"status": "string", "value": "number", "evidence": "object"},
+    "threshold": {"metric": "mismatch_count", "operator": "<=", "value": 0},
+}
+
+
 def _sealed(body=BODY, path="verify_axes.py"):
-    return _load().seal(body.encode(), path, "notegraph.verify.axes/1").decode()
+    return _load().seal(body.encode(), path, "notegraph.verify.axes/1", META).decode()
 
 
 def _findings(root):
@@ -121,7 +148,7 @@ def test_missing_header_warns_or_fails_when_enforced(repo, capsys, monkeypatch, 
 
 
 def test_declared_action_outside_naming_convention_is_checked(repo):
-    _write(repo, {"lib/axes.py": "# verification-action-contract: notegraph.verify.axes/1\n" + BODY})
+    _write(repo, {"lib/axes.py": "# verification-action-contract_version: notegraph.verify.axes/1\n" + BODY})
     assert any("sha256" in f.message for f in _findings(repo))
 
 
@@ -146,7 +173,7 @@ def test_invalid_headers_are_reported(repo, damage):
     lines = good.splitlines(keepends=True)
     text = good
     if damage == "contract-missing":
-        text = "".join(l for l in lines if "verification-action-contract:" not in l)
+        text = "".join(l for l in lines if "verification-action-contract_version:" not in l)
     elif damage == "contract-unversioned":
         text = good.replace("notegraph.verify.axes/1", "axes")
     elif damage == "hash-malformed":
@@ -168,7 +195,7 @@ def test_invalid_headers_are_reported(repo, damage):
 ])
 def test_sealing_is_idempotent_across_languages(repo, path, body):
     check = _load()
-    sealed = check.seal(body.encode(), path, "notegraph.verify.axes/1")
+    sealed = check.seal(body.encode(), path, "notegraph.verify.axes/1", META)
     assert check.check_file(path, sealed) == []
     assert check.seal(sealed, path, "notegraph.verify.axes/1") == sealed
     if body.startswith("#!"):
@@ -178,10 +205,22 @@ def test_sealing_is_idempotent_across_languages(repo, path, body):
 def test_identical_code_has_identical_identity_and_duplicates_are_reported(repo):
     check = _load()
     a = _sealed().encode()
-    stripped = b"".join(l for l in a.splitlines(keepends=True) if b"verification-action-sha256:" not in l)
-    assert check.identity(a, "verify_axes.py") == check.identity(stripped, "copy.py")
+    assert check.identity(a, "verify_axes.py") == check.identity(a, "copy.py")
     _write(repo, {"verify_axes.py": a, "verify_copy.py": a})
     assert any("identical" in f.message for f in _findings(repo))
+
+
+def test_hash_is_sha256_of_file_body_only():
+    import hashlib
+    check = _load()
+    a = _sealed().encode()
+    expected = hashlib.sha256(BODY.encode()).hexdigest()
+    assert f"# verification-action-sha256: {expected}\n".encode() in a
+    assert check.check_file("verify_axes.py", a) == []
+    changed_header = a.replace(f"# verification-action-sha256: {expected}".encode(), b"# verification-action-sha256: " + b"0" * 64)
+    assert any("mismatch" in f.message for f in check.check_file("verify_axes.py", changed_header))
+    full = hashlib.sha256(a).hexdigest()
+    assert full != expected
 
 
 def test_duplicate_of_unchanged_base_file_is_reported(repo):
@@ -228,11 +267,112 @@ def test_annotation_escapes_workflow_commands():
 
 
 def test_cli_seals_and_prints_identity(tmp_path):
+    import json
     p = tmp_path / "verify_axes.py"
     p.write_text(BODY)
-    subprocess.run([sys.executable, str(SCRIPT), "--seal", str(p), "--contract", "notegraph.verify.axes/1"],
-                   check=True, capture_output=True, text=True)
+    meta = tmp_path / "meta.json"
+    missing = subprocess.run([sys.executable, str(SCRIPT), "--seal", str(p), "--contract", "notegraph.verify.axes/1"],
+                             capture_output=True, text=True)
+    assert missing.returncode == 2
+    assert p.read_text() == BODY
+    meta.write_text(json.dumps(META))
+    subprocess.run([sys.executable, str(SCRIPT), "--seal", str(p), "--contract", "notegraph.verify.axes/1",
+                    "--metadata", str(meta)], check=True, capture_output=True, text=True)
+    before = p.read_bytes()
+    subprocess.run([sys.executable, str(SCRIPT), "--seal", str(p)], check=True, capture_output=True, text=True)
+    assert p.read_bytes() == before
     out = subprocess.run([sys.executable, str(SCRIPT), "--id", str(p)], check=True, capture_output=True, text=True).stdout
     check = _load()
     assert check.check_file(p.name, p.read_bytes()) == []
     assert check.identity(p.read_bytes(), p.name)["uuid"] in out
+
+
+@pytest.mark.parametrize("field", ["contract_version", "applies_to", "inputs", "outputs", "threshold", "sha256"])
+def test_each_required_header_field_is_mandatory(field):
+    text = "".join(l for l in _sealed().splitlines(keepends=True) if not l.startswith(f"# verification-action-{field}:"))
+    assert any(f"missing verification-action-{field} header" in f.message
+               for f in _load().check_file("verify_axes.py", text.encode()))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("applies_to", '["figure-3"]'),
+    ("applies_to", "[]"),
+    ("applies_to", '["figure", "figure"]'),
+    ("inputs", "{}"),
+    ("inputs", '["image"]'),
+    ("outputs", '{"status": ""}'),
+    ("outputs", '{"status": "string", "status": "number"}'),
+    ("threshold", '{"metric": "error", "operator": "~", "value": 1}'),
+    ("threshold", '{"metric": "error", "operator": "<=", "value": true}'),
+    ("threshold", '{"metric": "error", "operator": "<=", "value": NaN}'),
+    ("threshold", "not-json"),
+])
+def test_invalid_header_values_are_reported(field, value):
+    lines = []
+    for l in _sealed().splitlines(keepends=True):
+        if l.startswith(f"# verification-action-{field}:"):
+            l = f"# verification-action-{field}: {value}\n"
+        lines.append(l)
+    assert any(f"verification-action-{field}" in f.message
+               for f in _load().check_file("verify_axes.py", "".join(lines).encode()))
+
+
+def test_unknown_header_field_is_reported():
+    text = "# verification-action-region: inset1\n" + _sealed()
+    assert any("unknown verification-action-region" in f.message
+               for f in _load().check_file("verify_axes.py", text.encode()))
+
+
+@pytest.mark.parametrize("day,files,blocking", [
+    ("2026-12-31", {".verification-actions.yml": ""}, True),
+    ("2027-01-07", {".verification-actions.yml": ""}, True),
+    ("2027-01-08", {".verification-actions.yml": ""}, True),
+    ("2027-01-07", {"verification/axes.py": "x = 1\n"}, False),
+    ("2027-01-08", {"verification/axes.py": "x = 1\n"}, True),
+    ("2027-01-08", {"reproductions/paper.md": "paper"}, False),
+    ("2027-01-14", {"replicas/paper.md": "paper"}, False),
+    ("2027-01-15", {"reproductions/paper.md": "paper"}, True),
+    ("2027-01-15", {"replicas/paper.md": "paper"}, True),
+    ("2027-01-15", {"nested/verification/axes.py": "x = 1\n"}, True),
+    ("2027-01-31", {"src/app.py": "x = 1\n", "reproductions.md": "text"}, False),
+    ("2027-02-01", {"src/app.py": "x = 1\n"}, True),
+])
+def test_staged_enforcement(repo, monkeypatch, capsys, day, files, blocking):
+    from datetime import date
+    monkeypatch.setattr(sys.modules[__name__], "current_date", lambda: date.fromisoformat(day))
+    _write(repo, {"verify_missing.py": "x = 1\n", **files})
+    if blocking:
+        with pytest.raises(AssertionError):
+            test_changed_verification_code_has_contract_headers()
+        assert "::error file=" in capsys.readouterr().out
+    else:
+        test_changed_verification_code_has_contract_headers()
+        out = capsys.readouterr().out
+        assert "::warning file=" in out
+        assert "::error file=" not in out
+
+
+def test_removing_marker_does_not_disable_enforcement(repo):
+    from datetime import date
+    _write(repo, {".verification-actions.yml": ""})
+    _git(repo, "branch", "-f", "main", "HEAD")
+    _write(repo, {".verification-actions.yml": None, "verify_missing.py": "x = 1\n"})
+    assert _load().blocking_reason(repo, range_base(repo), date(2027, 1, 8))
+
+
+def test_deleting_reproduction_file_counts_as_touching(repo):
+    from datetime import date
+    _write(repo, {"replicas/old.md": "old"})
+    _git(repo, "branch", "-f", "main", "HEAD")
+    _write(repo, {"replicas/old.md": None})
+    assert _load().blocking_reason(repo, range_base(repo), date(2027, 1, 15))
+
+
+def test_policy_example_has_valid_header():
+    import re
+    policy = Path(__file__).resolve().parents[2] / "REUSABLE_VERIFICATION_ACTIONS_POLICY.md"
+    blocks = re.findall(r"~~~python\n(.*?)~~~".replace("~~~", chr(96) * 3), policy.read_text(), re.S)
+    examples = [x for x in blocks if x.startswith("# verification-action-")]
+    assert examples
+    for example in examples:
+        assert _load().check_file("verify_axes.py", example.encode()) == []

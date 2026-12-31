@@ -1,5 +1,7 @@
 # AI-native SDLC practices for nonlocally
 
+> See also [REUSABLE_VERIFICATION_ACTIONS_POLICY.md](../REUSABLE_VERIFICATION_ACTIONS_POLICY.md) for reusable verification tests of reproductions and their staged enforcement.
+
 This document records org-wide recommendations drawn from Anthropic's guidance on the
 AI-native software development lifecycle. It is advisory: it does not change any gate,
 required check, ruleset, or merge rule.
