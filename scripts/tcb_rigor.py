@@ -61,14 +61,22 @@ REV_RE = re.compile(r"\b[0-9a-fA-F]{40}\b")
 _ATTR = r"(?:@\[[^\]]*\][ \t\n]*)*"
 _MODS = r"(?:(?:private|protected|noncomputable|scoped|local|unsafe)[ \t]+)*"
 _DECL_NAME = r"[^\s:({[]+"
-THEOREM_RE = re.compile(rf"(?<![\w'])(?:theorem|lemma)\b[ \t]+({_DECL_NAME})")
+THEOREM_RE = re.compile(rf"(?<![\w'])(?:theorem|lemma)\b\s+({_DECL_NAME})")
 PRINT_AXIOMS_RE = re.compile(r"(?m)^[ \t]*#print[ \t]+axioms[ \t]+(\S+)")
 AXIOM_RE = re.compile(rf"(?<![A-Za-z0-9_'.]){_ATTR}{_MODS}axiom\b")
 NAMESPACE_RE = re.compile(rf"(?m)^[ \t]*namespace[ \t]+({_DECL_NAME})")
-SECTION_RE = re.compile(rf"(?m)^[ \t]*section(?:[ \t]+({_DECL_NAME}))?[ \t]*$")
+_SECTION_MODS = r"(?:(?:private|protected|noncomputable|public|scoped|local)[ \t]+)*"
+SECTION_RE = re.compile(
+    rf"(?m)^[ \t]*{_SECTION_MODS}section(?:[ \t]+({_DECL_NAME}))?[ \t]*$"
+)
 MUTUAL_RE = re.compile(r"(?m)^[ \t]*mutual[ \t]*$")
 END_RE = re.compile(rf"(?m)^[ \t]*end(?:[ \t]+({_DECL_NAME}))?[ \t]*$")
-SORRY_RE = re.compile(r"\b(sorry|admit|sorryAx|stop)\b|\bapply\?")
+SORRY_RE = re.compile(r"\b(sorry|admit|sorryAx)\b|\bapply\?")
+# `stop` is a tactic only in tactic position. A field or constructor named
+# `stop` is ordinary Lean and must not fail R2/R4.
+STOP_TACTIC_RE = re.compile(
+    r"(?:(?:\bby\b|<;>|;)\s*|(?:^|\n)[ \t]+)stop\b(?!\s*:)"
+)
 NATIVE_RE = re.compile(r"\bnative_decide\b|\bofReduceBool\b|\bnative\b")
 PRINT_AXIOMS_REWRITE_RE = re.compile(
     r"\b(?:macro_rules|elab_rules)\b[\s\S]{0,400}printAxioms|printAxioms[\s\S]{0,400}\b(?:macro_rules|elab_rules)\b"
@@ -338,26 +346,41 @@ def lean_sources(root: Path) -> list[tuple[Path, str, str]]:
     return files
 
 
-def corpus_text(root: Path, folders: tuple[str, ...], suffixes: tuple[str, ...]) -> str:
-    chunks: list[str] = []
+def corpus_files(root: Path, folders: tuple[str, ...], suffixes: tuple[str, ...]) -> list[Path]:
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    def add(path: Path) -> None:
+        if path in seen or not path.is_file() or _skipped(path, root):
+            return
+        seen.add(path)
+        found.append(path)
+
     for folder in folders:
         base = root / folder
         if not base.exists():
             continue
         if base.is_file():
-            chunks.append(read_text(base))
+            add(base)
             continue
         for path in iter_files(base, suffixes):
-            chunks.append(read_text(path))
+            add(path)
     # Also scan scripts/ and .github/, plus root scripts such as the
     # `check.sh` that the org Lean-obligation policy prescribes.
     for path in iter_files(root, suffixes):
         rel = str(path.relative_to(root))
         if rel.startswith("scripts/") or rel.startswith(".github/"):
-            chunks.append(read_text(path))
+            add(path)
         elif "/" not in rel and path.suffix in {".sh", ".py"}:
-            chunks.append(read_text(path))
-    return "\n".join(chunks)
+            add(path)
+    return found
+
+
+def corpus_text(root: Path, folders: tuple[str, ...], suffixes: tuple[str, ...]) -> str:
+    return "\n".join(
+        _without_comments(read_text(path), path.suffix)
+        for path in corpus_files(root, folders, suffixes)
+    )
 
 
 def find_tcb_md(root: Path) -> Path | None:
@@ -410,7 +433,7 @@ def check_r2(sources: list[tuple[Path, str, str]]) -> list[str]:
     for path, _raw, code in sources:
         if re.search(r"\b\w*ValidityRegime\b", code):
             saw_regime = True
-        if SORRY_RE.search(code):
+        if SORRY_RE.search(code) or STOP_TACTIC_RE.search(code):
             findings.append(f"R2: sorry/admit/sorryAx/stop/apply? in {path.name}")
         for match in FORMULA_DEF_RE.finditer(code):
             body = match.group(2)
@@ -499,7 +522,8 @@ def _qualified_theorems(code: str) -> list[str]:
                 stack.pop()
         else:
             prefixes = [name for frame_kind, name in stack if frame_kind == "ns" and name]
-            names.append(".".join([*prefixes, value]) if prefixes else value)
+            short = value.rstrip(".")
+            names.append(".".join([*prefixes, short]) if prefixes else short)
     return names
 
 
@@ -517,7 +541,7 @@ def check_r4(sources: list[tuple[Path, str, str]]) -> list[str]:
     for path, _raw, code in sources:
         if NATIVE_RE.search(code):
             findings.append(f"R4: native_decide/decide native/ofReduceBool in {path.name}")
-        if SORRY_RE.search(code):
+        if SORRY_RE.search(code) or STOP_TACTIC_RE.search(code):
             findings.append(f"R4: sorry/admit/sorryAx/stop/apply? in {path.name}")
         if PRINT_AXIOMS_REWRITE_RE.search(code):
             findings.append(f"R4: macro_rules/elab_rules rewrite #print axioms in {path.name}")
@@ -533,10 +557,16 @@ def check_r4(sources: list[tuple[Path, str, str]]) -> list[str]:
     return findings
 
 
-def _strip_trailing_comment(line: str) -> str:
+def _strip_trailing_comment(line: str, suffix: str) -> str:
+    """Drop a trailing comment. `--` is a comment only in Lean sources.
+
+    In shell and YAML, `--` is a long option, and `#` starts a comment only
+    at the beginning of a token (`${#files[@]}` is not a comment).
+    """
     in_single = False
     in_double = False
     i = 0
+    lean = suffix == ".lean"
     while i < len(line):
         ch = line[i]
         if ch == "\\" and (in_single or in_double) and i + 1 < len(line):
@@ -547,38 +577,38 @@ def _strip_trailing_comment(line: str) -> str:
         elif ch == '"' and not in_single:
             in_double = not in_double
         elif not in_single and not in_double:
-            if ch == "#":
+            if not lean and ch == "#" and (i == 0 or line[i - 1].isspace()):
                 return line[:i]
-            if ch == "-" and i + 1 < len(line) and line[i + 1] == "-":
+            if lean and ch == "-" and i + 1 < len(line) and line[i + 1] == "-":
                 return line[:i]
         i += 1
     return line
 
 
-def _without_comments(text: str) -> str:
+def _without_comments(text: str, suffix: str = "") -> str:
     kept: list[str] = []
     for line in text.splitlines():
-        stripped = _strip_trailing_comment(line).strip()
-        if not stripped or stripped.startswith("#") or stripped.startswith("--"):
+        stripped = _strip_trailing_comment(line, suffix).strip()
+        if not stripped:
+            continue
+        if suffix == ".lean" and stripped.startswith("--"):
+            continue
+        if suffix != ".lean" and stripped.startswith("#"):
             continue
         kept.append(stripped)
     return "\n".join(kept)
 
 
 def check_r5(root: Path) -> list[str]:
-    blob = _without_comments(
-        corpus_text(root, (".github", "scripts"), (".yml", ".yaml", ".py", ".sh", ".lean"))
-    )
+    blob = corpus_text(root, (".github", "scripts"), (".yml", ".yaml", ".py", ".sh", ".lean"))
     if "leanchecker" not in blob:
         return ["R5: independent leanchecker replay is not wired in CI or scripts"]
     return []
 
 
 def check_r6(root: Path) -> list[str]:
-    blob = _without_comments(
-        corpus_text(
-            root, (".github", "scripts", "tests"), (".yml", ".yaml", ".py", ".sh", ".lean")
-        )
+    blob = corpus_text(
+        root, (".github", "scripts", "tests"), (".yml", ".yaml", ".py", ".sh", ".lean")
     ).lower()
     if not any(marker in blob for marker in NEGATIVE_MARKERS):
         return ["R6: planted negative control is not wired in CI, scripts, or tests"]

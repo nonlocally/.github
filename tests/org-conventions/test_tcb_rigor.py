@@ -742,6 +742,120 @@ def test_r5_root_check_sh_counts(lean_repo: Path):
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
+def test_r5_long_option_before_leanchecker_passes(lean_repo: Path):
+    _write(
+        lean_repo,
+        ".github/workflows/tcb.yml",
+        "name: tcb\n"
+        "on: [pull_request]\n"
+        "jobs:\n"
+        "  check:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: lake --dir proofs env leanchecker Proofs\n"
+        "      - run: python3 scripts/ci_negative_controls.py\n",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r5_docker_long_option_before_leanchecker_passes(lean_repo: Path):
+    _write(
+        lean_repo,
+        ".github/workflows/tcb.yml",
+        "name: tcb\n"
+        "on: [pull_request]\n"
+        "jobs:\n"
+        "  check:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: python3 scripts/ci_negative_controls.py\n",
+    )
+    _write(
+        lean_repo,
+        "scripts/replay.sh",
+        'docker run --rm -v "$PWD:/w" img lake env leanchecker DemoTcb\n',
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r5_shell_hash_length_before_leanchecker_passes(lean_repo: Path):
+    _write(
+        lean_repo,
+        ".github/workflows/tcb.yml",
+        "name: tcb\n"
+        "on: [pull_request]\n"
+        "jobs:\n"
+        "  check:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: python3 scripts/ci_negative_controls.py\n",
+    )
+    _write(lean_repo, "scripts/replay.sh", "n=${#files[@]}; lake env leanchecker DemoTcb\n")
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r2_stop_field_name_passes(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8") + "structure Aperture where\n  stop : Nat\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r2_stop_constructor_name_passes(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8") + "inductive Cmd | start | stop\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r4_noncomputable_section_inside_namespace_keeps_qualification(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "namespace Optics\n"
+        + "noncomputable section\n"
+        + "theorem a1 : True := trivial\n"
+        + "end\n"
+        + "theorem b1 : True := trivial\n"
+        + "end Optics\n"
+        + "#print axioms Optics.a1\n"
+        + "#print axioms Optics.b1\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_r4_theorem_name_on_next_line_without_print_fails(lean_repo: Path):
+    _fail_with(
+        lean_repo,
+        "DemoTcb/Cheat.lean",
+        "theorem\n  nextLine : True := trivial\n",
+        "R4",
+    )
+
+
+def test_r4_universe_params_print_axioms_passes(lean_repo: Path):
+    path = lean_repo / "DemoTcb" / "Basic.lean"
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "theorem univThm.{v} : True := trivial\n"
+        + "#print axioms univThm\n",
+        encoding="utf-8",
+    )
+    proc = _run(lean_repo)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_r5_trailing_comment_leanchecker_mention_fails(lean_repo: Path):
     _write(
         lean_repo,

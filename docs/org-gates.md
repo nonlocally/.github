@@ -169,8 +169,9 @@ the kernel replay. Upstream `main` is not required to pass this gate today.
    physics module that imports Mathlib and no Layer 1 TCB module is a
    Mathlib-only physics island and fails.
 2. **Gate E2 compliance** — no `sorry`/`admit`/`sorryAx`, and no `stop` or
-   `apply?` tactics that introduce `sorryAx`; no un-derived ad-hoc formula
-   `def`s returning `Real`/`ℝ`/`Float`; an explicit identifier ending in
+   `apply?` tactics that introduce `sorryAx` (`stop` as a field or
+   constructor name is allowed); no un-derived ad-hoc formula `def`s
+   returning `Real`/`ℝ`/`Float`; an explicit identifier ending in
    `ValidityRegime` is declared.
 3. **SHA-256 oracle certificate binding** — no `axiom` declarations,
    including attributed `@[…] axiom`; a hardcoded decimal inequality must be
@@ -184,8 +185,9 @@ the kernel replay. Upstream `main` is not required to pass this gate today.
    `[propext, Classical.choice, Quot.sound]` is enforced by the consumer's
    own axiom audit, not by parsing command output here.
 5. **Independent `leanchecker` replay** — a workflow or script command
-   invokes `leanchecker`, including a root `check.sh`. A comment that only
-   mentions the tool does not count.
+   invokes `leanchecker`, including a root `check.sh`. Long options such as
+   `lake --dir … env leanchecker` count. A comment that only mentions the
+   tool does not count.
 6. **Planted negative control** — CI, scripts, or tests wire a planted
    negative control (`ci_negative_controls`, `negative_control`, or
    `planted_negative`) in executable files, not only in prose.
@@ -199,8 +201,10 @@ it claims the TCB standard: a `TCB.md` (including `Textbooks/TCB.md`), a
 Layer 1 self package (`QITFoundation` / `ChipDesignLean`), or a Layer 1
 dependency in `lakefile.toml` / `lakefile.lean` / `lake-manifest.json`.
 A checkout that only carries Lean proof obligations (`Spec.lean`,
-`Certificate.lean`, `lean-toolchain`) **skips** and stays green. Set
-`tcb-rigor: "true"` to force grading.
+`Certificate.lean`, `lean-toolchain`) **skips** and stays green. The
+Mathlib-only physics-island rule applies only after that claim, or when
+`tcb-rigor: "true"` forces grading. Set `tcb-rigor: "true"` to force
+grading.
 
 **Fails when**: the checkout is in scope and any of the seven points is
 missing. The checker is fail-closed: absent evidence is a finding, not a pass.
