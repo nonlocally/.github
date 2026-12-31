@@ -344,6 +344,23 @@ def scan(root: Path, base: str | None) -> list[Finding]:
     by_oid: dict[str, list[str]] = {}
     for name, oid in tree.items():
         by_oid.setdefault(oid, []).append(name)
+    declared: set[str] | None = None
+
+    def header_declared() -> set[str]:
+        nonlocal declared
+        if declared is None:
+            r = subprocess.run(
+                ["git", "grep", "-l", "-z", "-E", "verification-action-[A-Za-z0-9_-]", "HEAD", "--"],
+                cwd=root, capture_output=True, timeout=20,
+            )
+            if r.returncode not in (0, 1):
+                raise RuntimeError("git grep failed: " + r.stderr.decode("utf-8", errors="replace").strip())
+            declared = set()
+            for item in r.stdout.split(b"\0"):
+                if item.startswith(b"HEAD:"):
+                    declared.add(item[5:].decode("utf-8", errors="surrogateescape"))
+        return declared
+
     seen: dict[str, str] = {}
     changed_set = set(changed)
     # Unchanged conventional verification programs are read lazily, only if a
@@ -368,7 +385,7 @@ def scan(root: Path, base: str | None) -> list[Finding]:
             duplicates.append(seen[uid])
         if not duplicates:
             for other in sorted(tree):
-                if other == name or other in changed_set or not conventional(other):
+                if other == name or other in changed_set or not (conventional(other) or other in header_declared()):
                     continue
                 other_data = read(other)
                 try:

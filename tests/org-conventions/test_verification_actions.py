@@ -376,3 +376,12 @@ def test_policy_example_has_valid_header():
     assert examples
     for example in examples:
         assert _load().check_file("verify_axes.py", example.encode()) == []
+
+
+def test_duplicate_of_unchanged_header_declared_file_is_reported(repo):
+    _write(repo, {"lib/axes.py": _sealed(path="lib/axes.py")})
+    _git(repo, "branch", "-f", "main", "HEAD")
+    _write(repo, {"verify_copy.py": _sealed()})
+    found = _findings(repo)
+    assert [f.path for f in found] == ["verify_copy.py"]
+    assert "lib/axes.py" in found[0].message
